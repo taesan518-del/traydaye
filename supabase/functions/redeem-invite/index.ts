@@ -1,4 +1,4 @@
-import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
+import { admin, callerFrom, clientKey, json, logFailure, readBody } from '../_shared/http.ts';
 
 // The only way to create a TrayDaye account (docs/data-model.md, cohort_invites > Redemption).
 //
@@ -15,16 +15,24 @@ import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.t
 //            Consumes the invite and creates the profile and sign_up event in one transaction.
 //
 // Missing, used and expired codes all give invalid_invite.
+//
+// Every action goes through check_invite, which allows 5 failed guesses per client (a keyed hash
+// of the caller's IP) per 15 minutes. While a client is limited, every action answers
+// { status: rate_limited } with HTTP 429, whatever the code.
 
 const MAX_CODE_LENGTH = 32;
 const MAX_EMAIL_LENGTH = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function previewInvite(code: string): Promise<string | null> {
-  const { data, error } = await admin.rpc('preview_invite', { p_code: code });
+type Check = { status: 'valid'; display_name: string } | { status: 'invalid_invite' | 'rate_limited' };
+
+async function checkInvite(key: string, code: string): Promise<Check> {
+  const { data, error } = await admin.rpc('check_invite', { p_client_key: key, p_code: code });
   if (error) throw error;
-  return typeof data === 'string' ? data : null;
+  return data as Check;
 }
+
+const rateLimited = () => json(429, { status: 'rate_limited' });
 
 function text(value: unknown, maxLength: number): string | null {
   return typeof value === 'string' && value.length > 0 && value.length <= maxLength ? value : null;
@@ -38,10 +46,12 @@ Deno.serve(async (req) => {
   if (!code) return json(400, { error: 'bad_request' });
 
   try {
+    const key = await clientKey(req);
     switch (body.action) {
       case 'check': {
-        const name = await previewInvite(code);
-        return json(200, { status: name ? 'valid' : 'invalid_invite' });
+        const check = await checkInvite(key, code);
+        if (check.status === 'rate_limited') return rateLimited();
+        return json(200, { status: check.status });
       }
 
       case 'start': {
@@ -49,7 +59,9 @@ Deno.serve(async (req) => {
         const email = rawEmail?.trim().toLowerCase();
         if (!email || !EMAIL_PATTERN.test(email)) return json(400, { error: 'bad_request' });
 
-        if (!(await previewInvite(code))) return json(200, { status: 'invalid_invite' });
+        const check = await checkInvite(key, code);
+        if (check.status === 'rate_limited') return rateLimited();
+        if (check.status !== 'valid') return json(200, { status: 'invalid_invite' });
 
         // Created as confirmed because public sign-up is off, and Auth won't email a code to an
         // unconfirmed user then. Nobody has a password, so the only way to get a session for this
@@ -66,13 +78,18 @@ Deno.serve(async (req) => {
       case 'preview': {
         const caller = await callerFrom(req);
         if (!caller) return json(401, { error: 'unauthorized' });
-        const name = await previewInvite(code);
-        return json(200, name ? { status: 'valid', display_name: name } : { status: 'invalid_invite' });
+        const check = await checkInvite(key, code);
+        if (check.status === 'rate_limited') return rateLimited();
+        return json(200, check);
       }
 
       case 'complete': {
         const caller = await callerFrom(req);
         if (!caller) return json(401, { error: 'unauthorized' });
+        // Counts a guess and applies the limit. An invalid result still goes to redeem_invite, which
+        // answers already_member for someone who has joined and invalid_invite otherwise.
+        const check = await checkInvite(key, code);
+        if (check.status === 'rate_limited') return rateLimited();
         const appVersion = text(body.app_version, 32);
         const platform = text(body.platform, 16);
         const { data, error } = await admin.rpc('redeem_invite', {

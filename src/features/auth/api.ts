@@ -14,31 +14,46 @@ type RedeemStatus =
   | 'already_member'
   | 'invalid_invite'
   | 'email_unverified'
-  | 'invalid_client';
+  | 'invalid_client'
+  | 'rate_limited';
 
 type RedeemResponse = { status: RedeemStatus; display_name?: string };
 
+function httpStatus(error: unknown): number | null {
+  return error instanceof FunctionsHttpError && error.context instanceof Response
+    ? error.context.status
+    : null;
+}
+
 async function redeemInvite(body: Record<string, string>): Promise<RedeemResponse> {
   const { data, error } = await supabase.functions.invoke<RedeemResponse>('redeem-invite', { body });
+  // Too many failed invite guesses from this network: 5 per 15 minutes.
+  if (httpStatus(error) === 429) return { status: 'rate_limited' };
   if (error || !data) throw error ?? new Error('redeem-invite returned no data');
   return data;
 }
 
+export type InviteCheck = 'valid' | 'invalid' | 'rate_limited';
+
+function toInviteCheck(status: RedeemStatus, ok: RedeemStatus): InviteCheck {
+  if (status === ok) return 'valid';
+  return status === 'rate_limited' ? 'rate_limited' : 'invalid';
+}
+
 /** Signed out: is this invite code unused and unexpired? */
-export async function checkInvite(code: string): Promise<boolean> {
+export async function checkInvite(code: string): Promise<InviteCheck> {
   const { status } = await redeemInvite({ action: 'check', code });
-  return status === 'valid';
+  return toInviteCheck(status, 'valid');
 }
 
 /**
  * Signed out, new member: registers the email against a valid invite, then emails a one-time code.
- * Returns false if the invite is no longer valid.
  */
-export async function startSignUp(code: string, email: string): Promise<boolean> {
+export async function startSignUp(code: string, email: string): Promise<InviteCheck> {
   const { status } = await redeemInvite({ action: 'start', code, email });
-  if (status !== 'started') return false;
-  await sendCode(email);
-  return true;
+  const result = toInviteCheck(status, 'started');
+  if (result === 'valid') await sendCode(email);
+  return result;
 }
 
 /** Signed out, returning member. Returns false if there is no account for this email. */
@@ -73,13 +88,16 @@ export async function verifyCode(email: string, token: string): Promise<boolean>
   return Boolean(data.session);
 }
 
-/** Signed in: the display name San set on this invite, or null if it can't be used. */
-export async function previewInvite(code: string): Promise<string | null> {
+export type InvitePreview = { status: 'valid'; displayName: string } | { status: 'invalid' | 'rate_limited' };
+
+/** Signed in: the display name San set on this invite, if it can be used. */
+export async function previewInvite(code: string): Promise<InvitePreview> {
   const { status, display_name } = await redeemInvite({ action: 'preview', code });
-  return status === 'valid' && display_name ? display_name : null;
+  if (status === 'valid' && display_name) return { status: 'valid', displayName: display_name };
+  return { status: status === 'rate_limited' ? 'rate_limited' : 'invalid' };
 }
 
-export type CompleteResult = 'redeemed' | 'already_member' | 'invalid_invite' | 'failed';
+export type CompleteResult = 'redeemed' | 'already_member' | 'invalid_invite' | 'rate_limited' | 'failed';
 
 /** Signed in: consumes the invite and creates the profile. */
 export async function completeRedemption(code: string): Promise<CompleteResult> {
@@ -89,7 +107,14 @@ export async function completeRedemption(code: string): Promise<CompleteResult> 
     app_version: Constants.expoConfig?.version ?? '',
     platform: Platform.OS,
   });
-  if (status === 'redeemed' || status === 'already_member' || status === 'invalid_invite') return status;
+  if (
+    status === 'redeemed' ||
+    status === 'already_member' ||
+    status === 'invalid_invite' ||
+    status === 'rate_limited'
+  ) {
+    return status;
+  }
   return 'failed';
 }
 
@@ -98,9 +123,6 @@ export async function deleteAccount(): Promise<void> {
   const { error } = await supabase.functions.invoke('delete-account', { body: {} });
   // A 401 means the session no longer exists, for example because an earlier attempt already
   // removed the user. Either way the local session is cleared.
-  const alreadyGone = error instanceof FunctionsHttpError && error.context instanceof Response
-    ? error.context.status === 401
-    : false;
-  if (error && !alreadyGone) throw error;
+  if (error && httpStatus(error) !== 401) throw error;
   await supabase.auth.signOut({ scope: 'local' });
 }

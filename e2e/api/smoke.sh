@@ -55,6 +55,10 @@ latest_otp() { # EMAIL
     | python3 -c 'import sys,json,re;print(re.search(r"\b\d{6}\b",json.load(sys.stdin)["Text"]).group(0))'
 }
 
+# Locally every caller shares one gateway address, so start and end with a clean rate limit.
+sql "delete from private.invite_failures" >/dev/null
+trap 'sql "delete from private.invite_failures" >/dev/null' EXIT
+
 CODE=$(sql "select private.issue_invite('Robin', now() + interval '1 hour')")
 DASHED=$(echo "${CODE:0:5}-${CODE:5}" | tr '[:upper:]' '[:lower:]')
 EMAIL="smoke$(date +%s)$RANDOM@example.test"
@@ -115,6 +119,25 @@ expect "the Auth user is gone" '0' "$(sql "select count(*) from auth.users where
 expect "the used invite is gone" '0' "$(sql "select count(*) from public.cohort_invites where code = '$CODE'")"
 expect "signing in again finds no account" 'otp_disabled' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
+
+# Rate limit: 5 failed guesses per client per 15 minutes ------------------------------------
+sql "delete from private.invite_failures" >/dev/null
+CODE2=$(sql "select private.issue_invite('Kim', now() + interval '1 hour')")
+for n in 2 3 4 5 6; do
+  post $R "$KEY" '{"action":"check","code":"ZZZZZ9999%s"}' "$n" >/dev/null
+done
+CHECK2=$(printf '{"action":"check","code":"%s"}' "$CODE2")
+expect "a sixth check is refused with 429" '429' \
+  "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL$R" -H 'Content-Type: application/json' -d "$CHECK2")"
+expect "a valid code is refused while limited" '"rate_limited"' \
+  "$(post $R "$KEY" '{"action":"check","code":"%s"}' "$CODE2")"
+expect "a forged X-Forwarded-For doesn't get round the limit" '"rate_limited"' \
+  "$(curl -s -X POST "$URL$R" -H 'X-Forwarded-For: 203.0.113.9' -H 'Content-Type: application/json' -d "$CHECK2")"
+expect "start is limited too" '"rate_limited"' \
+  "$(post $R "$KEY" '{"action":"start","code":"%s","email":"x@example.test"}' "$CODE2")"
+expect "only hashed client keys are stored" '0' \
+  "$(sql "select count(*) from private.invite_failures where client_key !~ '^[0-9a-f]{64}$' or client_key like '%192.168%'")"
+sql "delete from public.cohort_invites where code = '$CODE2'" >/dev/null
 
 if [[ $FAILURES -gt 0 ]]; then
   echo "$FAILURES failed"

@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import { checkInvite } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { INVALID_INVITE_MESSAGE, NETWORK_MESSAGE } from '@/features/auth/messages';
+import { INVALID_INVITE_MESSAGE, NETWORK_MESSAGE, RATE_LIMITED_MESSAGE } from '@/features/auth/messages';
 import { formatInviteCode, isValidInviteCode, normalizeInviteCode } from '@/features/auth/validation';
 import { Body, Button, ErrorText, Field, Screen, Title } from '@/lib/ui';
 
@@ -24,11 +24,12 @@ export default function InviteCodeScreen() {
     }
     setBusy(true);
     try {
-      if (await checkInvite(code)) {
+      const result = await checkInvite(code);
+      if (result === 'valid') {
         setPendingInvite({ code });
         router.push('/email');
       } else {
-        setError(INVALID_INVITE_MESSAGE);
+        setError(result === 'rate_limited' ? RATE_LIMITED_MESSAGE : INVALID_INVITE_MESSAGE);
       }
     } catch {
       setError(NETWORK_MESSAGE);

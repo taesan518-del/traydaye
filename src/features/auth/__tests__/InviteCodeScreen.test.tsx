@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 import InviteCodeScreen from '../../../../app/(auth)/index';
 import { checkInvite } from '../api';
-import { INVALID_INVITE_MESSAGE, NETWORK_MESSAGE } from '../messages';
+import { INVALID_INVITE_MESSAGE, NETWORK_MESSAGE, RATE_LIMITED_MESSAGE } from '../messages';
 
 const mockPush = jest.fn();
 const mockSetPendingInvite = jest.fn();
@@ -43,7 +43,7 @@ it('refuses a malformed code without calling the server', async () => {
 });
 
 it('refuses a well-formed code the server rejects', async () => {
-  mockCheckInvite.mockResolvedValue(false);
+  mockCheckInvite.mockResolvedValue('invalid');
   await submit('zzzzz-99999');
   expect(await screen.findByText(INVALID_INVITE_MESSAGE)).toBeTruthy();
   expect(mockCheckInvite).toHaveBeenCalledWith('ZZZZZ99999');
@@ -52,7 +52,7 @@ it('refuses a well-formed code the server rejects', async () => {
 });
 
 it('keeps a valid code in memory and moves on to the email step', async () => {
-  mockCheckInvite.mockResolvedValue(true);
+  mockCheckInvite.mockResolvedValue('valid');
   await submit('abcde23456');
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/email'));
   expect(mockSetPendingInvite).toHaveBeenCalledWith({ code: 'ABCDE23456' });
@@ -62,5 +62,13 @@ it('shows a connection message when the server cannot be reached', async () => {
   mockCheckInvite.mockRejectedValue(new Error('offline'));
   await submit('ABCDE23456');
   expect(await screen.findByText(NETWORK_MESSAGE)).toBeTruthy();
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('tells the user to wait when invite checks are rate-limited', async () => {
+  mockCheckInvite.mockResolvedValue('rate_limited');
+  await submit('ABCDE23456');
+  expect(await screen.findByText(RATE_LIMITED_MESSAGE)).toBeTruthy();
+  expect(mockSetPendingInvite).not.toHaveBeenCalled();
   expect(mockPush).not.toHaveBeenCalled();
 });

@@ -7,6 +7,7 @@ import {
   INVALID_EMAIL_MESSAGE,
   NETWORK_MESSAGE,
   NO_ACCOUNT_MESSAGE,
+  RATE_LIMITED_MESSAGE,
   USED_INVITE_MESSAGE,
 } from '@/features/auth/messages';
 import { isValidEmail, normalizeEmail } from '@/features/auth/validation';
@@ -42,8 +43,9 @@ export default function EmailScreen() {
           return;
         }
       } else if (pendingInvite) {
-        if (!(await startSignUp(pendingInvite.code, email))) {
-          setError(USED_INVITE_MESSAGE);
+        const result = await startSignUp(pendingInvite.code, email);
+        if (result !== 'valid') {
+          setError(result === 'rate_limited' ? RATE_LIMITED_MESSAGE : USED_INVITE_MESSAGE);
           return;
         }
         setPendingInvite({ code: pendingInvite.code, email });

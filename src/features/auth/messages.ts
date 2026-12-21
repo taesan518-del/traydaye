@@ -8,3 +8,4 @@ export const NO_ACCOUNT_MESSAGE =
   "There's no TrayDaye account for that email. You'll need an invite code to join.";
 export const WRONG_CODE_MESSAGE = "That code didn't work. Check the latest email and try again.";
 export const NETWORK_MESSAGE = "Something went wrong. Check your connection and try again.";
+export const RATE_LIMITED_MESSAGE = 'Too many tries with invite codes. Wait 15 minutes, then try again.';

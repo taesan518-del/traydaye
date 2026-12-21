@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 
 import { completeRedemption, previewInvite } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { INVALID_INVITE_MESSAGE, NETWORK_MESSAGE, USED_INVITE_MESSAGE } from '@/features/auth/messages';
+import {
+  INVALID_INVITE_MESSAGE,
+  NETWORK_MESSAGE,
+  RATE_LIMITED_MESSAGE,
+  USED_INVITE_MESSAGE,
+} from '@/features/auth/messages';
 import { formatInviteCode, isValidInviteCode, normalizeInviteCode } from '@/features/auth/validation';
 import { Body, Button, ErrorText, Field, Loading, Screen, Title } from '@/lib/ui';
 
@@ -23,12 +28,12 @@ export default function OnboardingScreen() {
     if (!code) return;
     let active = true;
     previewInvite(code)
-      .then((name) => {
+      .then((result) => {
         if (!active) return;
-        if (name) {
-          setPreview({ code, displayName: name });
+        if (result.status === 'valid') {
+          setPreview({ code, displayName: result.displayName });
         } else {
-          setError(INVALID_INVITE_MESSAGE);
+          setError(result.status === 'rate_limited' ? RATE_LIMITED_MESSAGE : INVALID_INVITE_MESSAGE);
           setPendingInvite(null);
         }
       })
@@ -140,6 +145,8 @@ function ProfileForm({
         await onJoined();
       } else if (result === 'invalid_invite') {
         onInvalid();
+      } else if (result === 'rate_limited') {
+        setError(RATE_LIMITED_MESSAGE);
       } else {
         setError(NETWORK_MESSAGE);
       }

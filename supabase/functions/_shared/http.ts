@@ -32,6 +32,29 @@ export async function callerFrom(req: Request): Promise<User | null> {
   return data.user;
 }
 
+// Keys the rate-limit hash. A dedicated secret can be set; otherwise the service key is used,
+// which is equally private. Either way the raw IP is never stored.
+const rateLimitSecret = Deno.env.get('INVITE_RATE_LIMIT_SECRET') ?? serviceKey;
+
+/**
+ * The caller's network address as the gateway saw it, as a keyed hash. Uses x-real-ip, set by the
+ * gateway, or else the last x-forwarded-for entry, which the gateway appends. Earlier entries
+ * come from the client and can be forged, so they are ignored.
+ */
+export async function clientKey(req: Request): Promise<string> {
+  const forwarded = (req.headers.get('x-forwarded-for') ?? '').split(',').map((part) => part.trim());
+  const ip = req.headers.get('x-real-ip')?.trim() || forwarded[forwarded.length - 1] || 'unknown';
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(rateLimitSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`invite:${ip}`));
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** Reads a small JSON object body, or returns null. */
 export async function readBody(req: Request, maxBytes = 2048): Promise<Record<string, unknown> | null> {
   if (req.method !== 'POST') return null;
