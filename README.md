@@ -40,6 +40,6 @@ npm run typecheck
 npm run lint
 npm test
 supabase test db
-maestro test e2e/        # needs the development build running in a booted iOS Simulator
+maestro test e2e/        # needs the app installed on a booted iOS Simulator; see docs/reviews/slice-01.md
 bash e2e/api/smoke.sh    # optional: API-level sign-up and deletion against the local stack
 ```

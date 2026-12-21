@@ -19,7 +19,7 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - plain UI components
 - Sentry is off unless `EXPO_PUBLIC_SENTRY_DSN` is set. No PostHog SDK is in the app (analytics-events.md: the app never calls PostHog).
 
-**Database** (three new migrations, `supabase/migrations/20261222000*`):
+**Database** (four new migrations, `supabase/migrations/20261222000*`):
 - `cohort_invites`:
   - Code format: 10 symbols from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, shown as `ABCDE-23456`.
   - Single-use, with `used_by` unique and cascading with the account.
@@ -33,12 +33,17 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - `preview_invite`
   - `redeem_invite`: locks the invite, then creates the profile and the `sign_up` row in one transaction
   - `begin_account_deletion`: freezes the account and cancels pending events
+- **Invite rate limit** (`20261222000400`):
+  - `check_invite` allows 5 failed guesses per client per 15 minutes. A failed guess is a code that was never issued. Used and expired codes are refused the same way but don't count.
+  - While a client is limited, every code is refused, valid or not, and no name is returned.
+  - The client key is an HMAC of the caller's IP address. The key is `INVITE_RATE_LIMIT_SECRET` if set, otherwise the service key.
+  - Failures live in `private.invite_failures` (RLS on, no grants), and pg_cron purges them after 15 minutes.
 - `private.cleanup_accounts`, run by pg_cron every 15 minutes, removes:
   - Auth users with no profile after an hour (abandoned sign-ups)
   - deletions that stalled more than an hour after the freeze
 
 **Edge Functions:**
-- `redeem-invite`, with actions `check`, `start`, `preview` and `complete`. The user ID always comes from the verified JWT, never the body. Missing, used and expired codes all give `invalid_invite`.
+- `redeem-invite`, with actions `check`, `start`, `preview` and `complete`. All four go through the rate limit; a limited client gets HTTP 429 `{status: rate_limited}`, and the app says to wait 15 minutes. The user ID always comes from the verified JWT, never the body. Missing, used and expired codes all give `invalid_invite`.
 - `delete-account`: freezes the account, then deletes the Auth user. The delete cascades to the profile, the used invite and the outbox. The function can safely be retried.
 
 **Config** (`supabase/config.jsonc`):
@@ -52,7 +57,14 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
 1. No username or graduation year for now. The profile form shows only the invite's display name and a Join button, so data-model.md is unchanged. The task's "username validation" Jest test doesn't apply. Jest covers invite code, email and one-time code validation instead.
 2. Invites are single-use, as data-model.md says. "Cannot be used more than its maximum" means a maximum of 1.
 3. `sign_up` is queued in the server outbox only, with no sender until a later slice.
-4. Node 22, Java and Maestro installed locally. San installed Xcode.
+4. Node 22, Java and Maestro installed locally. San installed Xcode. I also installed CocoaPods through Homebrew, because the iOS build needs it.
+5. (Second round) Rate-limit invite checks: 5 failed attempts per device or IP per 15 minutes. It's keyed on IP only, because a device ID would come from the client and could be forged.
+6. (Second round) Don't set up the hosted project until slice 01 passes review.
+7. (Second round) Queue `sign_up` from before the pilot and send it when the window opens, not drop it. This is written into analytics-events.md:
+   - It keeps its real `timestamp`, and its `pilot_day` is 1 (a new open guess, number 3).
+   - It isn't sent before 18 January 2027.
+   - The cleanup job never removes it (pgTAP).
+   - Nothing sends it yet, because there is no emitter in this slice.
 
 ## How to test by tapping
 
@@ -74,7 +86,7 @@ Also try:
 
 ## Tests added
 
-- **pgTAP** (`supabase test db`, 98 assertions, all passing):
+- **pgTAP** (`supabase test db`, 118 assertions, all passing):
   - `01_profiles_rls`, 24 assertions:
     - signed-out clients can't select, insert, update or delete profiles
     - only the owner reads and edits their own profile
@@ -91,20 +103,44 @@ Also try:
     - **second use by another user is refused**
     - an existing member can't consume a second invite
     - a used invite is deleted with its account
-  - `04_account_deletion`, 13 assertions: freeze, outbox cancellation, cascades, old code refused after deletion, cleanup job and schedule.
+  - `04_account_deletion`, 14 assertions: freeze, outbox cancellation, cascades, old code refused after deletion, cleanup job and schedule, and a live member's queued `sign_up` surviving cleanup.
   - `05_invite_concurrency`, 6 assertions: **two real concurrent sessions** (via dblink) redeem the same code. The second waits on the lock and is refused, and exactly one profile is created.
-- **Jest** (`npm test`, 24 tests, all passing):
+  - `06_invite_rate_limit`, 19 assertions:
+    - no client access
+    - the 6th check after 5 failures is refused, even for a valid code, with no name returned
+    - refusals while limited aren't recorded
+    - other clients aren't affected
+    - expired codes don't count
+    - the limit lifts after 15 minutes
+    - the purge job and its schedule
+- **Jest** (`npm test`, 30 tests, all passing):
   - validation: invite code, email, one-time code
   - `authStage` routing
   - Sentry scrubbing
-  - an RNTL test of the invite screen: malformed and server-refused codes are refused, a valid code moves on, and the offline message shows
+  - an RNTL test of the invite screen: malformed, server-refused and rate-limited codes are refused, a valid code moves on, and the offline message shows
+  - `api`: HTTP 429 becomes `rate_limited` on React Native, where the error isn't a `Response`. This test fails against the old check
+  - `AuthProvider`: the pending invite and email are forgotten when the session ends, including deletion, which signs out through Supabase directly. This test fails without the fix
 - **Maestro** (`e2e/`):
   - `new_member_reaches_hall`
   - `invalid_invite_refused`
   - `delete_account`: acceptance 2, including "signing in again asks for an invite"
-  - Helper scripts read a free seeded invite and the code from Mailpit.
-  - **Not yet run:** see Verification.
-- **API smoke** (`bash e2e/api/smoke.sh`, 27 checks, all passing): the whole sign-up and deletion path against the local Edge Functions and Auth.
+  - Helper scripts read a free seeded invite and the code from Mailpit. The invite picker starts at a random seeded code, because codes of deleted test accounts no longer exist and checking them counts towards the rate limit.
+  - All three pass, on two consecutive runs.
+  - **How to run:**
+    1. Build a Release app for the simulator, which embeds the JavaScript bundle so no Metro is needed. The Debug build's Metro port 8081 was taken by San's other TrayDaye checkout. Command, from `ios/` after `npx expo prebuild` or a first `npx expo run:ios`:
+       `xcodebuild -workspace TrayDaye.xcworkspace -scheme TrayDaye -configuration Release -sdk iphonesimulator -derivedDataPath build ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build`
+    2. Install the app on a booted simulator with `xcrun simctl install`.
+    3. Run `maestro test e2e/`.
+
+    The first build takes about an hour, mostly dependencies; later builds take minutes.
+- **API smoke** (`bash e2e/api/smoke.sh`, 32 checks, all passing): the whole sign-up and deletion path against the local Edge Functions and Auth. It also checks the rate limit (429, a forged `X-Forwarded-For` doesn't get round it, only hashed keys are stored). Locally every caller shares one gateway address, so the script clears the failure table before and after it runs.
+
+## Found and fixed by running Maestro
+1. **Members landed on Me instead of Hall** after joining. Expo Router opened the tab whose folder has an `index` route. Fixed with `unstable_settings = { initialRouteName: 'hall' }` in the tabs layout.
+2. **The invite and email stayed in memory after deletion.** `deleteAccount` signs out through Supabase directly, so the provider never cleared them, and the returning sign-in screen pre-filled the old email. The provider now clears them on any sign-out, and after joining. Jest covers this.
+3. **The rate-limit message never showed on a device.** A 429 showed "Something went wrong" because `instanceof Response` fails on React Native. The status is now read without it. Jest covers this.
+4. Content under translucent iOS headers was hidden (the name on Me). Screens under a header now let the scroll view handle the inset. I saw the bug in a Maestro screenshot but haven't checked the fix visually; Maestro still finds every element.
+5. Test isolation: some pgTAP counts included accounts left by Maestro runs. Each pgTAP file now starts from empty tables inside its own rolled-back transaction. No assertion changed.
 
 ## Rules touched
 - **1.** The app holds only the anon key. The service role is used only inside Edge Functions. The exported iOS bundle was checked for it.
@@ -130,12 +166,16 @@ Also try:
 ## Unsure, or departures for Codex to check
 1. **Auth users are created already confirmed** in `start`. With public sign-up off, Auth refuses to email a code to an unconfirmed user (`signup_disabled`). Nobody has a password, so the only way to get a session is the emailed code. Holding a session still proves the email, and no profile exists until `complete`. Someone with a valid code can create Auth users for other people's emails. They can't sign in as them, and cleanup removes those users after an hour.
 2. **`redeem-invite` has `verify_jwt: false`.** Its signed-out actions are public by design (the anon key is public anyway), and it checks the JWT itself for `preview` and `complete`. This lets the Maestro scripts run without a key in the repo.
-3. **No rate limit on invite checks.** Codes have 31^10 ≈ 8 × 10^14 combinations. data-model.md requires rate limits only for friend codes. Should I add a per-IP limit?
+3. **The rate limit trusts the gateway's address headers.**
+   - Locally, Kong sets `x-real-ip` and appends to `x-forwarded-for`. The function uses `x-real-ip`, or failing that the last `x-forwarded-for` entry, so a client can't forge its key.
+   - The headers on the hosted project must be checked before the pilot. If a proxy's own address shows up there, every member would share one limit.
+   - Even on the right IP, members on one shared network (a dental school's Wi-Fi) share a limit. Five mistyped codes in 15 minutes would hold them all up.
+   - Only codes that were never issued count. That one detail differs from the response, and it lets Maestro skip used test invites without being limited.
 4. **Not done at redemption yet:** starter outfit items and the founding sunglasses. The tables come with the avatar slice, which must also give them to members who already exist. Each profile does get its friend code now.
 5. **Account deletion doesn't yet** purge Storage, tally reports or delete the PostHog person. Nothing exists to purge or tally, and nothing is sent to PostHog. The comment in `delete-account` says these must land before those slices ship.
-6. **`sign_up` before the pilot starts.** analytics-events.md says no events are sent outside 18 Jan to 15 Feb 2027. A member who signs up before 18 January gets a `sign_up` row that would never be sent, so they'd be missing from "eligible members". The emitter slice needs San's decision on this.
+6. **`sign_up` before the pilot:** San decided, and it's now in analytics-events.md. Please check the guess I added there (real timestamp, `pilot_day` = 1).
 7. **Returning sign-in reveals whether an email has an account.** Auth answers `otp_disabled` for unknown emails, and the app shows "no account, you need an invite". This matches acceptance 2, but it is account enumeration. It doesn't happen on the invite path.
-8. **Hosted project.** `config.jsonc` only configures the local stack. Before the phone pilot, the hosted Sydney project needs:
+8. **Hosted project (deferred until this slice passes review, as San decided).** `config.jsonc` only configures the local stack. Before the phone pilot, the hosted Sydney project needs:
    - public sign-up off
    - the email template
    - SMTP
@@ -143,20 +183,23 @@ Also try:
    - pg_cron
    - deployed functions
 
-   `.env.local` currently points at the local stack. Should I set up the hosted project next?
+   - `INVITE_RATE_LIMIT_SECRET`
+   - a check of the forwarding headers (Unsure 3)
+
+   `.env.local` currently points at the local stack.
 9. Cleanup deletes `auth.users` rows directly in SQL rather than through the Auth admin API. The cascades do the rest.
 10. **Display names** must be 1 to 30 letters, Unicode allowed, as data-model.md says. That rejects names like "Mary-Jane" or "D'Arcy".
 11. **Bundle ID `com.traydaye.app`** is a placeholder. San should confirm it before any TestFlight build.
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
 
-## Verification (22 Dec 2026)
+## Verification (22 Dec 2026, final commit before this file)
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass |
 | `npm run lint` | pass |
-| `npm test` | pass, 24 tests |
-| `supabase test db` | pass, 98 assertions |
-| `maestro test e2e/` | **not run yet.** The Mac had no iOS Simulator runtime while I built this. Xcode was installed during the slice, but its licence hadn't been accepted yet (`sudo xcodebuild -license accept`) |
-| `bash e2e/api/smoke.sh` | pass, 27 checks |
+| `npm test` | pass, 30 tests |
+| `supabase test db` | pass, 118 assertions |
+| `maestro test e2e/` | pass, 3 of 3 flows, twice in a row (iPhone 18 Pro simulator, iOS 27.3, Release build) |
+| `bash e2e/api/smoke.sh` | pass, 32 checks |
 | `npx expo export --platform ios` | bundles; no service-role key in the bundle |
