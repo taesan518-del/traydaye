@@ -48,7 +48,7 @@ export default function VerifyScreen() {
   }
 
   return (
-    <Screen testID="verify-screen">
+    <Screen testID="verify-screen" underHeader>
       <Title>Check your email</Title>
       <Body>Enter the 6-digit code we sent to {address}.</Body>
       <Field

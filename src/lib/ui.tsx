@@ -15,11 +15,31 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 // Plain placeholder components. The visual design arrives in a later slice.
 
-export function Screen({ children, testID }: { children: ReactNode; testID?: string }) {
+/**
+ * A scrolling screen. Set `underHeader` when a navigator header is shown above it: the header
+ * already covers the top inset, and the scroll view adjusts for a translucent iOS header.
+ */
+export function Screen({
+  children,
+  testID,
+  underHeader = false,
+}: {
+  children: ReactNode;
+  testID?: string;
+  underHeader?: boolean;
+}) {
   return (
-    <SafeAreaView style={styles.safe} testID={testID}>
+    <SafeAreaView
+      style={styles.safe}
+      testID={testID}
+      edges={underHeader ? ['left', 'right'] : ['top', 'left', 'right', 'bottom']}
+    >
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={styles.content}
+          contentInsetAdjustmentBehavior={underHeader ? 'automatic' : 'never'}
+          keyboardShouldPersistTaps="handled"
+        >
           {children}
         </ScrollView>
       </KeyboardAvoidingView>

@@ -35,7 +35,7 @@ export default function SettingsScreen() {
   }
 
   return (
-    <Screen testID="settings-screen">
+    <Screen testID="settings-screen" underHeader>
       <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
       <Body>Deleting your account removes your profile and signs you out on every device.</Body>
       <ErrorText testID="delete-error">{error}</ErrorText>
