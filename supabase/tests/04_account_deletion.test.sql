@@ -1,6 +1,6 @@
 -- Account deletion freeze, cascades and cleanup of incomplete accounts.
 begin;
-select plan(13);
+select plan(14);
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at)
 values
@@ -79,6 +79,11 @@ select is(
    where id in ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000000d4',
                 '00000000-0000-0000-0000-0000000000f6')),
   3, 'live members and sign-ups still in progress are kept');
+
+select is(
+  (select count(*)::int from public.analytics_delivery
+   where actor_id = '00000000-0000-0000-0000-0000000000b2' and event = 'sign_up' and delivered_at is null),
+  1, 'a live member''s queued sign_up survives cleanup until it can be sent');
 
 select is(
   (select count(*)::int from cron.job where jobname = 'cleanup-accounts' and schedule = '*/15 * * * *'),
