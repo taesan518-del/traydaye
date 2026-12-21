@@ -19,7 +19,8 @@ export default function EmailScreen() {
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const returning = mode === 'returning';
   const { pendingInvite, setPendingInvite } = useAuth();
-  const [input, setInput] = useState(pendingInvite?.email ?? '');
+  // Pre-fill only when coming back to this step of a new sign-up.
+  const [input, setInput] = useState(returning ? '' : (pendingInvite?.email ?? ''));
   const [error, setError] = useState<string | null>(null);
   const [noAccount, setNoAccount] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -59,7 +60,7 @@ export default function EmailScreen() {
   }
 
   return (
-    <Screen testID="email-screen">
+    <Screen testID="email-screen" underHeader>
       <Title>{returning ? 'Sign in' : 'Your email'}</Title>
       <Body>We&apos;ll email you a 6-digit code to confirm it&apos;s you.</Body>
       <Field

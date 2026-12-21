@@ -55,6 +55,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       setSessionLoaded(true);
+      // However the session ended (sign-out, deletion, expiry), forget the invite and email.
+      if (!next) setPendingInvite(null);
     });
     return () => {
       active = false;

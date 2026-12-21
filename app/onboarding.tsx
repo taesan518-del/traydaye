@@ -60,7 +60,11 @@ export default function OnboardingScreen() {
           setPendingInvite(null);
           setError(USED_INVITE_MESSAGE);
         }}
-        onJoined={refreshProfile}
+        onJoined={async () => {
+          await refreshProfile();
+          // The invite is used; don't keep the code or email in memory.
+          setPendingInvite(null);
+        }}
       />
     );
   }
