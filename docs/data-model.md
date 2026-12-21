@@ -1,193 +1,85 @@
-# Data model
+# Pilot data model
 
-## Guesses to confirm with San
-1. Sign-in is Supabase Auth email one-time code. Public sign-up is switched off. The Edge Function `redeem-invite` checks a code San issued and creates the account.
-2. Friends are added only by friend code or link (there is no search). The other person has to accept the request.
-3. Procedure category is required and is picked from a fixed list: `exam_hygiene`, `restorative`, `endodontic`, `extraction_surgical`, `prosthodontic`, `other`.
-4. Trays have no caption or other free-text field (rule 7).
-5. Sharing is chosen at capture time. A private log cannot be shared later.
-6. Bites: one per person per tray, can be undone, and you cannot Bite your own tray.
-7. Waves go only between friends, at most one per pair in 24 hours.
-8. San awards achievements and handles reports in the Supabase dashboard. The app has no admin screens.
-9. Push notifications cover social events only (friend request, accepted, wave, Bite). There are never reminders to log, because the pilot asks whether people log without being chased.
-10. Avatars are built from bundled art. There are no profile photos.
-11. Android is in scope as well as iPhone. The widget is iPhone only.
+## Invariants
 
-## Conventions
-- Ids are `uuid`. Times are `timestamptz`, stored in UTC.
-- RLS is on for every table. Anything not listed under Access is denied.
-- "Friend" means an accepted friendship with no block in either direction. Helper SQL functions `are_friends(a, b)` and `is_blocked(a, b)` are `security definer`.
-- "Service" means an Edge Function using the service role, or San in the dashboard.
-- Every user foreign key is `on delete cascade` from `auth.users`.
+This is a design contract for Supabase in Sydney. All timestamp fields are server-generated UTC timestamptz. IDs are UUIDs. Use fresh server IDs for new entities and never recycle them. All fields are required unless marked nullable. PK means primary key, FK means foreign key. User references point to auth.users with ON DELETE CASCADE, including both ends of social relationships. Other references restrict deletion unless specified. Catalog rows are immutable during the pilot.
 
-## Tables
+Enable RLS on every table. Deny all privileges to anonymous callers and all unlisted operations to everyone. A member is an authenticated, live pilot account with a profile outside deletion. Derive self from auth.uid(), never a body parameter. Check live membership even with an unexpired JWT. Service credentials exist only in Edge Function secrets. San uses restricted dashboard operations for manual grants and moderation. Privileged operations below require explicit authorization even when bypassing RLS.
 
-### profiles
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | = auth.users.id |
-| display_name | text | 2 to 30 chars |
-| friend_code | text unique | 8 chars, generated |
-| outfit | jsonb | `{slot: outfit_item_id}`, trigger checks the user owns each item |
-| created_at | timestamptz | |
+- Friend means an accepted pair of live members with no block either way. A stranger includes a former friend or pending request unless a rule explicitly covers that request.
+- Visible tray means a live row owned by self, or a live friend's shared row with a safe decision for its immutable object. Exclude reports by the viewer about that tray in both cases. Require the same predicate for every feed, hall, widget, count and photo request. Deleting rows are never visible. Owner deletion and cleanup remain possible even when hidden.
+- All functions run as invoker unless explicitly privileged. Keep relationship and visibility helpers private, revoke public execution, fix the search path and qualify objects for any definer function. Expose only the named caller-scoped operations to their intended roles. Return the same absence for missing and inaccessible targets. Check authorization before FK or uniqueness errors can reveal hidden IDs.
+- Serialize pair changes on the unordered user pair and tray changes on the tray. Lock affected accounts in stable order before writes. Check both old and resulting rows, including RLS USING and WITH CHECK where applicable. Only the fields named for update can change. All entity IDs, keys, timestamps and derived fields are immutable to clients. Never grant unrestricted INSERT or UPDATE on a row containing privileged fields.
 
-Access: read by self and friends. Anyone else can only use the RPC `lookup_friend_code(code)`, which returns `id`, `display_name` and `outfit`, and returns nothing if either person has blocked the other. Self can update `display_name` and `outfit`. Insert is service only (`redeem-invite`).
+## Schema
 
-### cohort_invites
-| column | type | notes |
-|---|---|---|
-| code | text PK | single use |
-| expires_at | timestamptz | |
-| used_by | uuid null | |
-| used_at | timestamptz null | |
+### Profiles and admission
 
-Access: service only.
+- **profiles** — id PK (user), display_name text (server-generated alias from a closed list), friend_code text unique (random eight characters), outfit jsonb, deleting_at nullable timestamp. Outfit is a map from a subset of head, face, body to owned outfit_items IDs in the matching slots. Reject extra keys, nested values and unknown items.
+- **cohort_invites** — code text PK (random single-use secret issued by San), expires_at timestamp, used_by nullable user, used_at nullable timestamp. Both use fields start null. A used row cascades with the account and its code is never reissued.
+- **friendships** — requester_id and addressee_id (users, composite PK), status enum (pending, accepted), created_at timestamp, responded_at nullable timestamp set only on acceptance. Require distinct endpoints and unique unordered pair.
+- **blocks** — blocker_id and blocked_id (distinct users, composite PK), created_at timestamp.
 
-### friendships
-| column | type | notes |
-|---|---|---|
-| requester_id | uuid | |
-| addressee_id | uuid | |
-| status | enum `pending`, `accepted` | |
-| created_at, responded_at | timestamptz | |
+Public sign-up is off. Only redeem-invite may create an account after email ownership verification by one-time code. Lock and reserve an unused unexpired invite for one redemption. Finalize consumption, profile, starter items and founding sunglasses atomically. Use an idempotent Auth provisioning step with cleanup of incomplete accounts. No session can access pilot data before finalization. Email stays in Auth.
 
-PK (requester_id, addressee_id). One row per pair regardless of direction (unique index on least/greatest). The two ids must differ.
-Access: read by either party. Insert by the requester as `pending`, refused if either has blocked the other. Update by the addressee to `accepted` only. Delete by either party (decline or unfriend).
+Rate-limit exact friend-code or link lookup and requests. lookup_friend_code returns only id, display_name and equipped rendering projection to an unblocked member. No search or listing. A request must resolve the code again and bind the caller as requester. Only the original addressee can accept a pending request, with endpoints fixed. Recheck blocks under the pair lock. Blocking deletes pending or accepted friendship in the same transaction. Unblocking never restores it.
 
-### blocks
-| column | type | notes |
-|---|---|---|
-| blocker_id | uuid | |
-| blocked_id | uuid | |
-| created_at | timestamptz | |
+### Logs and checks
 
-PK (blocker_id, blocked_id).
-Access: read, insert and delete by the blocker only. An insert trigger deletes any friendship between the pair.
+- **trays** — id PK, owner_id user, procedure_category enum (exam_hygiene, restorative, endodontic, extraction_surgical, prosthodontic, other), intent enum (private, share), status enum (uploading, private, checking, shared, blocked, check_failed, deleting), created_at timestamp, saved_at and shared_at nullable timestamps. No caption or client path. Only shared rows have shared_at. Clear it when deleting. Count completed, visible own logs by category using saved_at, including failed shares.
+- **privacy_checks** — tray_id FK trays (cascade), attempt smallint 1–4, composite PK (tray_id, attempt), started_at timestamp, result nullable enum (safe, unsafe, error, timeout), reasons array of enum (face, screen, name, xray, patient_document), model enum of approved Gemini model IDs, duration_ms nullable nonnegative integer. Pending attempts have null result and duration. Finalize both once. Reasons default empty and are allowed only for unsafe. No model prose.
 
-### trays
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| owner_id | uuid | |
-| procedure_category | enum | see guess 3 |
-| photo_path | text | `tray-photos/{owner_id}/{id}.jpg` |
-| intent | enum `private`, `share` | chosen at capture |
-| status | enum `private`, `checking`, `shared`, `blocked`, `check_failed` | |
-| created_at | timestamptz | |
-| shared_at | timestamptz null | |
+### Interactions
 
-Access: the owner reads all of their own trays. Friends read only rows with `status = 'shared'`. Insert is by the owner, and a trigger sets `status` from `intent` (`private` or `checking`). The owner can update `procedure_category` only. `status` and `shared_at` are service only (privacy-check). Delete by the owner.
+- **bites** — tray_id FK trays (cascade), user_id user, composite PK, created_at timestamp. One reversible Bite per friend per tray. No self Bite.
+- **waves** — id PK, from_id and to_id (distinct users), created_at timestamp. One per direction per rolling 24 hours under the pair lock. A reverse wave is allowed immediately.
+- **hall_seen** — viewer_id user, tray_id FK trays (cascade), composite PK, seen_at timestamp. Use the latest visible shared tray per friend ordered by shared_at then id descending. It is new until the viewer sees it. Never synthesize waves.
+- **reports** — id PK, reporter_id user, tray_id nullable FK trays (SET NULL), reported_user_id user, reason enum (patient_info, inappropriate, harassment, other), status enum (open, actioned, dismissed), created_at timestamp. No notes. Preserve the hide while the tray exists regardless of status.
+- **report_reasons** — reason PK (same enum as reports), total nonnegative integer. Service-only aggregate of incoming reports on deleted accounts. No identifiers or timestamps.
 
-### privacy_checks
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| tray_id | uuid | cascade |
-| result | enum `safe`, `unsafe`, `error`, `timeout` | |
-| reasons | text[] | `face`, `screen`, `name`, `xray`, `patient_document` |
-| model | text | Gemini model id |
-| duration_ms | int | |
-| created_at | timestamptz | |
+### Wardrobe
 
-Access: read by the tray owner. Write is service only.
+- **outfit_items** — id PK, slot enum (head, face, body), asset_key enum of bundled art, source enum (starter, founding, achievement). No public catalog of reward names.
+- **user_outfit_items** — user_id user, item_id FK outfit_items, composite PK, unlocked_at timestamp.
+- **achievements** — id PK, name and description from a fixed catalog, outfit_item_id unique FK outfit_items restricted to achievement source.
+- **user_achievements** — user_id user, achievement_id FK achievements, composite PK, awarded_at timestamp. San awards manually. Grant the linked item in the same transaction. No automatic awards. For another visible avatar return only equipped slot and rendering key through the profile projection. Bundled art cannot conceal asset existence, so keep achievement names, criteria and item mappings server-side until earned.
 
-### bites
-| column | type | notes |
-|---|---|---|
-| tray_id | uuid | cascade |
-| user_id | uuid | |
-| created_at | timestamptz | |
+### Analytics delivery
 
-PK (tray_id, user_id).
-Access: rows are read by the biter and by the tray owner (rows from blocked users are hidden). Friends see only a count, through the `security definer` RPC `bite_counts(tray_ids)`. Insert by self on a tray the user can see that is not their own. Delete by self.
+- **analytics_delivery** — event_id PK (random UUID used as $insert_id), actor_id user, tray_id nullable FK trays (cascade), event enum of the six names in analytics-events.md, occurred_at timestamp, app_version approved build enum, platform enum (ios, android), log_id nullable random UUID, attempt nullable smallint, delivered_at nullable timestamp. Store additional event fields as individually typed nullable columns matching the events table in analytics-events.md, with a check requiring exactly the fields for that event. No arbitrary JSON. Only log and share have tray_id and log_id. Keep the unique log event per tray as the source of the correlation ID and original build context for share. Require one sign_up per actor and one share per tray and attempt.
+- Enqueue in the action transaction. Deduplicate app submissions by stable event_id scoped to the authenticated actor. Retain delivered rows until the end of collection or earlier deletion for retry suppression. Send only the explicit analytics projection, never the row. Stop sends on account freeze and drain in-flight deliveries before external deletion.
 
-### waves
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| from_id | uuid | |
-| to_id | uuid | |
-| created_at | timestamptz | |
+## Access matrix
 
-Access: read by the sender and the recipient. Insert with `from_id = self` to a friend, at most one per pair per 24 hours. No update or delete.
+Each cell specifies all allowed operations including privileged workflows. “None” denies the operation. Parent cascades and the stated SET NULL action run only during authorized removal. “Via” means a checked operation with no direct client mutation. Profile reads by others are projections only. Do not enable unrestricted table change streams.
 
-### hall_seen
-| column | type | notes |
-|---|---|---|
-| viewer_id | uuid | |
-| tray_id | uuid | cascade |
-| seen_at | timestamptz | |
+| Table | SELECT | INSERT | UPDATE | DELETE |
+|---|---|---|---|---|
+| analytics_delivery | Emitter and check service for log context | Validated action services | Emitter marks delivery once | Service after collection, parent cascades |
+| profiles | Self full, friends alias, id and equipped projection, exact lookup as above, lifecycle service checks live status | Via redemption | Self outfit only, service sets deleting_at | Account cascade only |
+| cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused, account cascade for used |
+| friendships | Unblocked endpoints | Via request as pending | Via acceptance as above | Either endpoint, block trigger |
+| blocks | Blocker only | Via block as self | None | Blocker only |
+| trays | Visible rows, owner also sees own uploading row, lifecycle service for scoped work | Via owner reservation as uploading | Owner category on saved live rows, lifecycle service only for transitions including quarantine | Via owner or San moderation cleanup |
+| privacy_checks | Owner of visible tray and check service | Check service starts attempt | Check service finalizes pending attempt once | Tray cascade only |
+| bites | Biter or tray owner while tray visible to both and pair still friends | Self on visible friend's tray | None | Self under same visibility condition |
+| waves | Either endpoint while friends | Self as from_id to current friend via rate-limited operation | None | None |
+| hall_seen | Self as viewer on visible friend's tray | Same as SELECT | None | None |
+| reports | Reporter and San for moderation, deletion service for aggregation | Via self on visible other profile or friend's visible tray | San changes status only | Account cascade only |
+| report_reasons | San and deletion service | Deletion service | Deletion service increments total | None |
+| outfit_items | Self-owned items, grant service and San | San seeds catalog | None | None |
+| user_outfit_items | Self, scoped grant and rendering operations | Redemption or award trigger | None | Account cascade only |
+| achievements | Entries awarded to self only, San and award operation | San seeds catalog | None | None |
+| user_achievements | Recipient and San | San via manual award | None | Account cascade only |
 
-PK (viewer_id, tray_id). Drives the "new" marker: a friend's latest shared tray with no row here is new.
-Access: read and write by the viewer only.
+bite_counts accepts only visible shared tray IDs, filters each independently and omits inaccessible and missing IDs alike. Count only biters still eligible to see that tray and unblocked in both directions with viewer and owner. Never return identities through counts. Remove pair-specific waves, Bites and markers internally on friendship removal so they cannot reappear after refriending. This cleanup trigger is the sole additional DELETE privilege on those three tables.
 
-### outfit_items
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| slot | enum `head`, `face`, `body` | |
-| name | text | |
-| asset_key | text | bundled art |
-| source | enum `starter`, `founding`, `achievement` | |
-
-Access: read by any signed-in user (needed to draw friends' avatars). Write is service only.
-
-### user_outfit_items
-| column | type | notes |
-|---|---|---|
-| user_id | uuid | |
-| item_id | uuid | |
-| source | enum `starter`, `founding`, `achievement` | |
-| unlocked_at | timestamptz | |
-
-PK (user_id, item_id).
-Access: read by self. Write is service only. Sign-up grants the starter items and the founding sunglasses. An achievement award grants its item.
-
-### achievements
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| name | text | |
-| description | text | |
-| outfit_item_id | uuid | the item it unlocks |
-
-Access: a user can read only the achievements they have been awarded, so the rest stay hidden. Write is service only.
-
-### user_achievements
-| column | type | notes |
-|---|---|---|
-| user_id | uuid | |
-| achievement_id | uuid | |
-| awarded_at | timestamptz | |
-
-PK (user_id, achievement_id).
-Access: read by self. Write is service only, and a trigger grants the outfit item.
-
-### reports
-| column | type | notes |
-|---|---|---|
-| id | uuid PK | |
-| reporter_id | uuid | |
-| tray_id | uuid null | set null on delete |
-| reported_user_id | uuid | |
-| reason | enum `patient_info`, `inappropriate`, `harassment`, `other` | no free text |
-| status | enum `open`, `actioned`, `dismissed` | |
-| created_at | timestamptz | |
-
-Access: the reporter reads their own reports and can insert reports about a tray or user they can see. Update is service only.
-
-### push_tokens
-| column | type | notes |
-|---|---|---|
-| user_id | uuid | |
-| token | text unique | Expo push token |
-| platform | enum `ios`, `android` | |
-| updated_at | timestamptz | |
-
-Access: read and write by self. The service reads tokens to send notifications.
+No push token collection or social notifications are needed for this slice. Sounds and haptics are local responses to posting, Bite and hall actions.
 
 ## Storage
-- The bucket `tray-photos` is private. The path is `{owner_id}/{tray_id}.jpg`, JPEG only, at most 1 MB.
-- Insert: by the owner into their own folder only, for a tray row they own.
-- Read: by the owner, and by friends when the tray is `shared`. Photos are served only by signed URLs that last 10 minutes.
-- Delete: by the owner, and done automatically when the tray or account is deleted.
+
+Private bucket tray-photos. Derive the only bucket-relative key as `{owner_id}/{tray_id}.jpg`. Never accept an object path from a client. Apply RLS to storage.objects. No client SELECT, INSERT, UPDATE, DELETE, listing, signing, copy, move or upsert. The cleanup service may list scoped keys for verification. The upload operation alone may insert once into an empty reserved key for the authenticated owner. Validate 1080 × 1080 JPEG, at most 1 MB, with metadata removed. No overwrite, even by the owner. Only privacy-check and the authenticated delivery gate may read bytes for their scoped tasks. Only cleanup operations may remove objects through the Storage API. See privacy-rules.md for sequencing.
+
+## Required pgTAP and integration tests
+
+Test all four operations on every table above and Storage, plus each RPC, as anonymous, owner, friend, pending requester, stranger, former friend and both sides of a block. Assert permitted public projections separately from private columns. Test unrelated pair probes, endpoint mutation, concurrent accept/block, mixed hidden and visible IDs, arbitrary outfit keys, report spoofing and marker FK probes. Repeat after reporting and deletion. Exercise object replacement, stale URLs, failed cleanup and late decisions end to end. Test the real delivery gate as well as SQL policies.
