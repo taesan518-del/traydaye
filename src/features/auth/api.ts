@@ -20,9 +20,11 @@ type RedeemStatus =
 type RedeemResponse = { status: RedeemStatus; display_name?: string };
 
 function httpStatus(error: unknown): number | null {
-  return error instanceof FunctionsHttpError && error.context instanceof Response
-    ? error.context.status
-    : null;
+  if (!(error instanceof FunctionsHttpError)) return null;
+  // On React Native the context is fetch's response, which isn't always the global Response
+  // class, so read the status without instanceof.
+  const status = (error.context as { status?: unknown } | null)?.status;
+  return typeof status === 'number' ? status : null;
 }
 
 async function redeemInvite(body: Record<string, string>): Promise<RedeemResponse> {
