@@ -1,0 +1,52 @@
+# A new member signs up with an unused test invite. Ends on the Hall tab.
+# Outputs: output.email
+appId: com.traydaye.app
+---
+- clearKeychain
+- launchApp:
+    clearState: true
+- runScript: ../scripts/pick_invite.js
+- runScript: ../scripts/new_email.js
+- extendedWaitUntil:
+    visible:
+      id: invite-screen
+    timeout: 20000
+- tapOn:
+    id: invite-code-input
+- inputText: ${output.inviteCode}
+- tapOn:
+    id: invite-continue
+- extendedWaitUntil:
+    visible:
+      id: email-screen
+    timeout: 10000
+- tapOn:
+    id: email-input
+- inputText: ${output.email}
+- tapOn:
+    id: email-continue
+- extendedWaitUntil:
+    visible:
+      id: verify-screen
+    timeout: 10000
+- runScript:
+    file: ../scripts/fetch_otp.js
+    env:
+      EMAIL: ${output.email}
+- tapOn:
+    id: otp-input
+- inputText: ${output.otp}
+- tapOn:
+    id: otp-continue
+- extendedWaitUntil:
+    visible:
+      id: profile-screen
+    timeout: 10000
+# The name comes from the invite and can't be edited.
+- assertVisible: Tester
+- tapOn:
+    id: join-button
+- extendedWaitUntil:
+    visible:
+      id: hall-screen
+    timeout: 10000

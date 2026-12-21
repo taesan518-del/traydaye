@@ -1,0 +1,37 @@
+# A code San never issued, and a malformed one, are both refused on the first screen.
+appId: com.traydaye.app
+name: An invalid invite code is refused
+---
+- clearKeychain
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: invite-screen
+    timeout: 20000
+- tapOn:
+    id: invite-code-input
+- inputText: ZZZZZ99999
+- tapOn:
+    id: invite-continue
+- extendedWaitUntil:
+    visible: "That invite code isn't valid.*"
+    timeout: 10000
+- assertVisible:
+    id: invite-screen
+- assertNotVisible:
+    id: email-screen
+- clearState
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: invite-screen
+    timeout: 20000
+- tapOn:
+    id: invite-code-input
+- inputText: ABC
+- tapOn:
+    id: invite-continue
+- assertVisible: "That invite code isn't valid.*"
+- assertNotVisible:
+    id: email-screen
