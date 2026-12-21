@@ -34,4 +34,5 @@ A task is not done until all of these pass.
 ## Working agreement
 - One slice per branch, slice/NN-short-name, in small commits.
 - Claude Code builds. Codex reviews and tests. San approves and merges.
+- Codex writes findings in docs/reviews/slice-NN.md and its tests on review/NN. It does not edit docs or code on main; Claude Code applies or answers each finding.
 - Never skip, delete or weaken a test to make it pass.

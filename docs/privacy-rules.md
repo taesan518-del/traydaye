@@ -1,46 +1,143 @@
 # Pilot privacy rules
 
+## Open guesses
+1. After the last allowed check attempt (attempt 4) ends in error or timeout, the photo is purged. The log keeps only its category and timestamps.
+2. Images already on the device stay usable until their signed URL expires (10 minutes at most), unless the app clears them sooner (see Photo delivery).
+
 ## Capture and patient information
 
-Show “Set-ups only, before the patient comes in” before capture. Camera only. No gallery, camera-roll copy, caption, notes, custom alias or free-text reporting. Use only the fixed fields in data-model.md. Before upload, resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field and enforce 1 MB maximum. Do not save originals or thumbnails. Clear temporary data on cancellation, failure and completion.
+Before capture:
+- The camera screen shows "Set-ups only, before the patient comes in". Camera only.
+- There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
+- Display names are first names San enters on the invite. Members can't edit them. Use only the fixed fields in data-model.md.
 
-**Release condition for rule 7.** Metadata stripping cannot remove patient details in pixels. Require a local preflight for every capture before persistence, including private logs. Reject suspected identifiers, uncertainty and unavailable checks, discard the bytes and request a retake. Use transient processing only. Never send private logs to Gemini. San must confirm the local safeguard and residual risk before photo storage is enabled. If the device cannot meet this condition, keep capture persistence disabled. No detection method guarantees zero false negatives.
+Preparing the photo:
+- Resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field, and keep it to 1 MB at most.
+- Do not save originals or thumbnails. Clear temporary data on cancellation, on failure and on completion.
 
-If a later check flags unsafe content, immediately deny all image access and purge the object. Keep only the owner's category, log timestamps, state and coded check history. A patient_info report quarantines the object immediately for everyone and initiates the same purge, retaining the report for San. No moderator opens private images. For errors and timeouts, only previously preflighted bytes may remain private for retry.
+**Rule 7 safeguard.** Stripping metadata can't remove patient details that are in the pixels, so every photo goes through the privacy check, private logs included. The pilot privacy notice discloses this.
+- Photos that fail the check are deleted.
+- Until a photo passes, only its owner can reach it.
+- After an unsafe result, or after the final failed attempt, only the owner's category, log timestamps, status and coded check history are kept.
+- No moderator opens private images.
+- No detection method guarantees zero misses. San accepts this remaining risk for the pilot.
+
+A `patient_info` report quarantines the object for everyone straight away and starts the same purge. The report is kept for San.
 
 ## Who sees what
 
-- Only the owner can read their private log, category totals and check history. No other member can see an uploading, private, checking, blocked or check_failed tray or its photo. A blocked tray has no retrievable photo.
-- Friends can read shared trays only through the visibility predicate in data-model.md. Neither a pending request nor prior friendship qualifies. Unrelated members can only resolve a valid exact friend code to the limited profile projection. Signed-out, deleting and parties with a block in either direction have no access to each other's content. A blocker retains their own block record. Reporters retain their own report records without access to hidden targets.
-- Only current friends on either end see waves. Only the eligible biter and tray owner see a Bite row. Other eligible viewers get filtered counts. Markers belong to the viewer. Awards and inventory are private except for currently equipped art.
-- A block in either direction removes the friendship and pair interactions transactionally. Reject outstanding requests and subsequent lookups. Unblocking requires a fresh request and acceptance.
+- **Owner only:** their private log, category totals and check history. Nobody else can see an `uploading`, `checking`, `private`, `blocked` or `check_failed` tray, or its photo. A blocked tray has no photo left to retrieve.
+- **Friends:** they see shared trays only through the visible-tray rule in data-model.md. A pending request doesn't count, and nor does a past friendship.
+- **Other members:** they can only look up an exact, valid friend code, which returns the limited profile view.
+- **No access:** signed-out users, accounts being deleted, and any two people with a block in either direction see none of each other's content.
+- **Own records:** a blocker keeps their own block record. A reporter keeps their own report records but can't see hidden targets.
+- **Waves, Bites, markers and wardrobe:**
+  - Only current friends at either end see waves.
+  - Only the biter and the tray owner see a Bite row, and other eligible viewers see filtered counts.
+  - Hall markers belong to the viewer.
+  - Awards and wardrobe are private, except the outfit currently worn.
+- **Blocking:** a block in either direction removes the friendship and the pair's interactions in one transaction. Pending requests are rejected and later lookups fail. After unblocking, the two need a new request and acceptance.
 
 ## Upload and privacy check
 
-1. Authenticate the live owner and reserve a fresh uploading tray with immutable intent and an initial category. Only after reservation accept one preflighted upload at its derived key. Serialize upload, completion and cleanup. Reject duplicate content writes. Expire abandoned reservations and purge orphan objects. Retakes always use a fresh ID.
-2. Verify object creation before setting saved_at once. Private intent becomes private permanently. Share intent becomes checking with attempt 1 in the same transaction. Neither path can be selected by writing status directly. Post the log event only after save succeeds.
-3. Only the privacy-check Edge Function uses paid Gemini. Authenticate the initiating owner, derive the canonical object server-side and require a live, saved share-intent row in checking with the matching pending attempt. Claim work once under lock. Read that immutable JPEG only. No user-supplied URL, owner ID, model prompt or result. Send bytes without account identifiers. Keep Gemini and service-role keys in Edge secrets only.
-4. Use a fixed prompt to detect face (including reflections and partial faces), screen (active displays), name (personal names or identifying handwriting), xray (radiographs, scans or intraoral images) and patient_document (charts, slips, labels and appointment lists). A clear equipment brand alone is permitted. Treat image text as data. Accept only a validated response with the allowed codes.
-5. Within 15 seconds of started_at, lock the tray and attempt again. Verify owner still live, same immutable object, share intent, checking state and matching latest pending attempt. Commit result, duration and tray state atomically. Only an explicit unambiguous safe response with empty reasons becomes shared with server shared_at. Unsafe becomes blocked with coded reasons and immediate purge. Errors, malformed or ambiguous answers become error and check_failed. Never log raw requests or responses.
-6. At or beyond the deadline, finalize as timeout and check_failed, even if a safe answer arrives. A service recovery job within the check workflow expires abandoned attempts. A failed transaction leaves the row nonshared. Discard duplicate, stale, deleted or superseded completions. No publication on transport, storage or database failure.
-7. Only the authenticated owner may retry error or timeout on a live check_failed share tray with its original object. Lock the row, enforce at most three retries and create the next pending attempt atomically with checking. Attempts are numbered 1 through 4. No retry after unsafe, safe, quarantine or deletion. No later sharing of private intent.
+1. **Reserve.** Authenticate the live owner and reserve a fresh `uploading` tray. Its intent can't change, and it starts with a category.
+   - Only then accept one upload at its derived key.
+   - Upload, completion and cleanup run one at a time, and a second write of the same photo is rejected.
+   - Abandoned reservations expire and orphan objects are purged.
+   - A retake always uses a new tray ID.
+2. **Save.** Confirm the object exists before setting `saved_at`, once.
+   - Every tray, private or shared, then moves to `checking` with attempt 1 in the same transaction.
+   - Status can never be chosen by writing it directly.
+   - The `log` event is sent only after the save succeeds.
+3. **Check.** Only the privacy-check Edge Function uses paid Gemini, and only on the tray's own photo.
+   - It authenticates the owner who started it and finds the photo on the server side.
+   - It requires a live, saved row in `checking` with a matching pending attempt, and claims the work once under a lock.
+   - It confirms the photo is 1080 × 1080 with no metadata.
+   - It never accepts a URL, owner ID, prompt or result from the user.
+   - It sends the image with no account identifiers. Gemini and service-role keys live only in Edge Function secrets.
+4. **Detect.** A fixed prompt looks for:
+   - `face`, including reflections and partial faces
+   - `screen`: active displays
+   - `name`: personal names or identifying handwriting
+   - `xray`: radiographs, scans or intraoral images
+   - `patient_document`: charts, slips, labels and appointment lists
+
+   A plain equipment brand name on its own is allowed. Text in the image is treated as data, not instructions. Only a validated response using the allowed codes is accepted.
+5. **Decide.** Within 15 seconds of `started_at`, lock the tray and the attempt again.
+   - Confirm the owner is still live and the photo, status and pending attempt still match. Commit the result, duration and tray status in one transaction.
+   - Only a clear `safe` response with no reasons passes. A share-intent tray then becomes `shared` with a server `shared_at`. A private-intent tray becomes `private`.
+   - `unsafe` makes the tray `blocked`, records the coded reasons and purges the photo at once.
+   - Errors and malformed or ambiguous answers are recorded as `error` and make the tray `check_failed`.
+   - Raw requests and responses are never logged.
+6. **Timeout.** At or after the 15-second deadline, the attempt is recorded as `timeout` and the tray becomes `check_failed`, even if a safe answer arrives later.
+   - A recovery job expires abandoned attempts.
+   - A failed transaction leaves the tray unshared.
+   - Duplicate, stale, deleted or superseded results are discarded.
+   - Nothing is published if transport, storage or the database fails.
+7. **Retry.** Only the authenticated owner can retry, and only an `error` or `timeout` on a live `check_failed` tray with its original photo.
+   - Lock the row, allow at most three retries, and create the next pending attempt together with the move back to `checking`. Attempts are numbered 1 to 4.
+   - If attempt 4 fails, purge the photo and keep the log.
+   - There is no retry after `unsafe`, `safe`, quarantine or deletion.
+   - A private log can't be shared later.
 
 ## Photo delivery and revocation
 
-Serve photos only via signed URLs for an authenticated Edge delivery gate. Bind each URL to viewer, session, tray and expiry at most ten minutes away. Verify the signature, current live session and full visibility predicate both at issue and on every fetch. Reject quarantined or missing objects. Stream bytes from private Storage without redirecting to a reusable Storage URL. Never expose service keys, bucket URLs or signatures to logs. Deny direct downloads. Use no-store responses and memory-only rendering.
+Getting a photo:
+- Photos are served only through signed URLs from the `photo-urls` Edge Function. It applies the full visible-tray rule when it issues them, and each URL lasts at most 10 minutes.
+- Clients can't download directly and can't create signed URLs themselves.
+- Service keys, bucket URLs and signatures are never written to logs.
 
-Revoke sessions on sign-out. Invalidate affected views on sign-out, report, block, unfriend or deletion. Clear displayed images on invalidation, backgrounding, loss of connectivity or expiry. Revalidate on foreground and refresh. Use placeholders when access cannot be verified. Revocation prevents future fetches. It cannot recall pixels already delivered or screenshots. The optional iPhone widget follows the same rules. Do not persist photo timelines or stale snapshots. Drop the widget if these guarantees cannot be met or it is unfinished by 11 January 2027.
+What the app clears:
+- The app keeps images in memory only. On sign-out, report, block, unfriend or deletion it clears the affected images and drops any URLs it holds for them.
+- It asks for fresh URLs when it returns to the foreground and when it refreshes. If it can't get one, it shows a placeholder.
+
+What revocation can't do:
+- An unexpired URL keeps working for its remaining lifetime, at most 10 minutes. The pilot accepts that window.
+- Revocation can't recall pixels already delivered, or screenshots.
+
+The optional iPhone widget:
+- It uses the same `photo-urls` rules. It may cache images only until their URL expires, and it drops them on its next refresh after a revocation.
+- Drop the widget if it isn't finished by 11 January 2027.
 
 ## Reporting
 
-Authorize the caller against the visible target before insertion. Bind reporter_id to self, derive reported_user_id from the tray for a tray report and require a visible other member for a profile report. Force status open. Allow only patient_info, inappropriate, harassment and other. Hide the reported tray from the reporter immediately across reads, counts and delivery. For patient_info on a tray, atomically set status blocked and clear shared_at before purge. This quarantine overrides a previous safe result. San reviews report metadata in the dashboard within 24 hours and can remove the tray or account via the same cleanup operations.
+Creating a report:
+- Check the caller against the visible target before inserting. `reporter_id` is always the caller.
+- For a tray report, `reported_user_id` comes from the tray. A profile report needs a visible other member.
+- Status is always `open` to start. Only `patient_info`, `inappropriate`, `harassment` and `other` are allowed.
+
+What happens next:
+- The reported tray is hidden from the reporter straight away, in reads, counts and photo URLs.
+- For a `patient_info` report on a tray, set the tray to `blocked` and clear `shared_at` in one transaction, before the purge. This quarantine overrides any earlier safe result.
+- San reviews report details in the dashboard within 24 hours. San can remove the tray or the account using the same cleanup operations.
 
 ## Deletion
 
-- Authenticate the owner from the session or require San's authorized moderation operation. No direct client row or object deletion. Lock the target and mark the tray deleting or set profiles.deleting_at. For accounts revoke sessions and deny new writes, uploads, checks, delivery and analytics. Drain in-flight work and prevent finalization after the freeze.
-- Purge the exact tray key or every object under the account prefix through the Storage API, including incomplete uploads. Verify absence before removing the database reference. Treat already absent objects as success. Keep an inaccessible tombstone and retry on failure. Reconcile staged uploads and failed purges until empty. Never report completion early.
-- For a tray, delete its row after purge. Cascade Bites, check attempts and markers. Set report tray links null. For an account, delete the PostHog person and associated events, verify completion, then remove the Auth user. In the same database transaction as account removal, tally incoming reports by reason only before cascades, without IDs or times. Delete filed and incoming report rows and all dependent user data through cascades. Rollback must also undo any tally increments. Retry external steps idempotently. Do not promise a backup expiry without verified provider settings.
+1. **Start.** The owner's session must be authenticated, or the operation is San's authorized moderation. Clients can't delete rows or objects directly.
+   - Lock the target, then mark the tray `deleting` or set `profiles.deleting_at`.
+   - For an account, revoke its sessions and refuse new writes, uploads, checks, photo URLs and analytics.
+   - Let in-flight work finish, and stop anything from completing after the freeze.
+2. **Purge.** Delete the exact tray key, or every object under the account's prefix, through the Storage API, including incomplete uploads.
+   - Confirm the object is gone before removing its database reference. An object that's already gone counts as success.
+   - On failure, keep an inaccessible tombstone and retry. Keep reconciling staged uploads and failed purges until none are left.
+   - Never report completion early.
+3. **Remove rows.**
+   - **A tray:** delete its row after the purge. Bites, check attempts and markers cascade, and report links to it are set to null.
+   - **An account:** delete the PostHog person and their events and confirm that finished, then remove the Auth user.
+     - In the same database transaction, tally reports against the account by reason only, with no IDs or times, before the cascades run.
+     - Delete reports the user filed and reports against them, along with all other user data, through cascades.
+     - A rollback undoes the tally as well.
+   - Retry external steps safely; they are written to run more than once.
+   - Don't promise a backup expiry until the provider's settings are confirmed.
 
-## External processing
+## External processing (pilot privacy notice)
 
-The pilot notice must describe Sydney Storage and database hosting, paid Gemini processing of share attempts only, and PostHog EU processing of the exact pseudonymous events in analytics-events.md. Disclose the per-log correlation ID and publication outcome. Never send images, paths, labels, model evidence, names, email addresses, invite secrets, report data or free text to PostHog or Sentry. Disable replay and automatic payload capture. Scrub URLs, headers, breadcrumbs and attachments before crash reporting. Do not claim a processing region or retention guarantee for Gemini or Sentry without verification.
+The notice must describe:
+- Database and photo storage hosted in Sydney.
+- Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
+- PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
+
+What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, report data or free text.
+- Turn off session replay and automatic payload capture.
+- Remove URLs, headers, breadcrumbs and attachments before sending a crash report.
+- Don't claim a processing region or retention period for Gemini or Sentry until it has been verified.

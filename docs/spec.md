@@ -8,13 +8,13 @@ Question it answers: will new graduates keep logging and sharing tray set-ups wi
 - Simple avatar with a few starting outfits, plus the founding sunglasses for every pilot member
 - Camera with the reminder "Set-ups only, before the patient comes in"
 - Two buttons: Log (private) and Log & share
-- Privacy AI check before anything is shared (faces, screens, names, X-rays)
+- Privacy AI check on every photo (faces, screens, names, X-rays); nothing is shared until it passes, and failing photos are deleted
 - Private log with simple counts by procedure category
 - Friends feed with the Bite reaction (outline molar that becomes a bitten, filled tooth)
 - Static hall: friends' avatars hold their latest shared tray, a "new" marker, real waves only
 - Hidden achievements awarded by San by hand, each unlocking one outfit item
 - Report, delete, block, and account deletion in the app
-- Analytics events: sign-up, log, share, hall visit, wave, invite
+- Analytics events: sign-up, log, share, hall visit, wave, invite, Bite
 - Sounds and haptics on posting, the Bite tap and hall interactions
 - iPhone home-screen widget of friends' latest trays, built last and dropped if unfinished by 11 January
 
