@@ -1,9 +1,10 @@
 # Pilot data model
 
 ## Open guesses
-1. A photo whose last allowed check attempt (attempt 4) ends in error or timeout is purged, like an unsafe photo. The log keeps its category and timestamps only.
+1. Background retry schedule after an `error` or `timeout`: attempts at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 24 h after `saved_at`, so 9 attempts at most. The owner's "Try again" runs the next scheduled attempt early, but doesn't add attempts or extend the 24 hours.
 2. Signed photo URLs last at most 10 minutes.
 3. A display name is the first name San enters on the member's invite. Nobody can change it in the app.
+4. The owner is told about a purge in the app (a one-time notice and a label on the log entry), not by push notification, since the pilot has no push notifications.
 
 ## Invariants
 
@@ -97,12 +98,16 @@ A block deletes any pending or accepted friendship in the same transaction. Unbl
 | saved_at | timestamptz null | set once, when the upload is verified |
 | shared_at | timestamptz null | only `shared` rows have it; cleared on quarantine or deletion |
 | photo_purged_at | timestamptz null | set when the object is deleted but the log is kept |
+| purge_reason | enum null | `unsafe`, `check_expired`, `patient_info_report`; set with `photo_purged_at` |
+| next_check_at | timestamptz null | when the background retry runs next; set only while `check_failed` |
+| owner_notice_seen_at | timestamptz null | set once by the owner after seeing the purge notice |
 
 Every photo is checked, whatever its intent:
 1. A new tray starts as `uploading`. When the upload is verified it becomes `checking` with attempt 1.
 2. A `safe` result makes it `private` (private intent) or `shared` (share intent).
 3. An `unsafe` result makes it `blocked` and purges the object.
-4. An `error` or `timeout` result makes it `check_failed`. The owner can retry. If attempt 4 fails too, the object is purged.
+4. An `error` or `timeout` result makes it `check_failed`. The photo stays owner-only and unshared, and the server retries it in the background on the schedule above, for up to 24 hours after `saved_at`. A later `safe` or `unsafe` result applies as in steps 2 and 3. If the last attempt still can't check it, the object is purged, `purge_reason` becomes `check_expired`, and the owner is notified in the app.
+5. Retries stop if the tray is being deleted, quarantined or its account frozen.
 
 The status can never be set by writing it directly. There is no caption and no client-supplied path. Category totals count the owner's saved logs by `saved_at`, including blocked, failed and purged ones.
 
@@ -110,7 +115,7 @@ The status can never be set by writing it directly. There is no caption and no c
 | column | type | notes |
 |---|---|---|
 | tray_id | uuid FK trays, cascade | composite PK with attempt |
-| attempt | smallint 1 to 4 | |
+| attempt | smallint 1 to 9 | |
 | started_at | timestamptz | |
 | result | enum null | `safe`, `unsafe`, `error`, `timeout`; null while pending, set once |
 | reasons | enum[] | `face`, `screen`, `name`, `xray`, `patient_document`; empty unless `unsafe` |
@@ -242,7 +247,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
-| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category on saved live rows; lifecycle service makes every status change, including quarantine | Via owner or San's moderation cleanup |
+| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
 | privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
@@ -290,4 +295,4 @@ Deletion:
 - **Projections:** check the permitted public fields separately from the private columns.
 - **Attacks and races:** probes about unrelated pairs, changing a friendship's IDs, concurrent accept and block, mixed hidden and visible IDs (in `bite_counts` and `photo-urls`), arbitrary outfit keys, spoofed reports, and hall-marker FK probes.
 - **After changes:** repeat the checks after a report and after deletion.
-- **End to end:** object replacement, URL expiry, failed cleanup, late check decisions, and purging of unsafe and finally-failed private logs.
+- **End to end:** object replacement, URL expiry, failed cleanup, late check decisions, purging of unsafe photos at once, background retries keeping a failed photo owner-only, and the purge and owner notice after 24 hours without a result.

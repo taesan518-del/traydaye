@@ -172,3 +172,15 @@ Codex applied its own fixes directly on main in `82769f0`. This section answers 
 **Still open (guesses listed at the top of each doc):** purging after the final failed attempt; the 10-minute URL lifetime; server-side delivery of `bite` using `log_id`.
 
 **Verification:** documentation only. npm, supabase and maestro are not installed in this checkout, so there was nothing to run.
+
+### Update: check failures (San, 22 Dec 2026)
+
+This replaces "purge after attempt 4" in responses 2, 4 and 15.
+- **Unsafe:** deleted at once, as before.
+- **Error or timeout:** the photo stays owner-only and unshared, and the server keeps retrying it in the background.
+  - Retries run at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 24 h after `saved_at`. Attempts are numbered 1 to 9, and the 15-second deadline and stale-result rules apply to each attempt.
+  - If nothing can be checked within 24 hours, the photo is deleted with `purge_reason = check_expired`, and the owner sees a one-time notice in the app plus a label on the log entry. There are no push notifications in the pilot.
+  - The owner's "Try again" runs the next scheduled attempt early, but doesn't extend the window.
+- **What this means for rule 7:** an unchecked photo can stay in private storage, visible only to its owner, for up to 24 hours. San accepts this.
+- **Docs changed:** data-model.md adds `purge_reason`, `next_check_at` and `owner_notice_seen_at` on trays, and widens `attempt` to 1–9. privacy-rules.md replaces Retry step 7. In analytics-events.md, the `share` attempt range is now 1–9.
+- **Tests to add:** retries keep the photo owner-only; a late `safe` result publishes a share-intent tray; an `unsafe` retry purges at once; the purge and notice happen at 24 hours; retries stop when the tray is deleted or quarantined, or the account is frozen.

@@ -1,7 +1,7 @@
 # Pilot privacy rules
 
 ## Open guesses
-1. After the last allowed check attempt (attempt 4) ends in error or timeout, the photo is purged. The log keeps only its category and timestamps.
+1. Background retries follow the schedule in data-model.md (9 attempts at most, the last at 24 hours). The owner is told about a purge in the app, not by push notification.
 2. Images already on the device stay usable until their signed URL expires (10 minutes at most), unless the app clears them sooner (see Photo delivery).
 
 ## Capture and patient information
@@ -18,7 +18,9 @@ Preparing the photo:
 **Rule 7 safeguard.** Stripping metadata can't remove patient details that are in the pixels, so every photo goes through the privacy check, private logs included. The pilot privacy notice discloses this.
 - Photos that fail the check are deleted.
 - Until a photo passes, only its owner can reach it.
-- After an unsafe result, or after the final failed attempt, only the owner's category, log timestamps, status and coded check history are kept.
+- An unsafe photo is deleted at once.
+- A photo the check can't assess (error or timeout) stays owner-only and unshared while it is retried in the background for up to 24 hours. If it still can't be checked, it is deleted and the owner is told.
+- After either deletion, only the owner's category, log timestamps, status and coded check history are kept.
 - No moderator opens private images.
 - No detection method guarantees zero misses. San accepts this remaining risk for the pilot.
 
@@ -74,9 +76,12 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - A failed transaction leaves the tray unshared.
    - Duplicate, stale, deleted or superseded results are discarded.
    - Nothing is published if transport, storage or the database fails.
-7. **Retry.** Only the authenticated owner can retry, and only an `error` or `timeout` on a live `check_failed` tray with its original photo.
-   - Lock the row, allow at most three retries, and create the next pending attempt together with the move back to `checking`. Attempts are numbered 1 to 4.
-   - If attempt 4 fails, purge the photo and keep the log.
+7. **Retry.** After an `error` or `timeout`, the photo stays owner-only and unshared. The recovery job retries it in the background, only for a live `check_failed` tray with its original photo.
+   - Follow the schedule in data-model.md, for up to 24 hours after `saved_at`. Attempts are numbered 1 to 9. Each retry locks the row and creates the next pending attempt together with the move back to `checking`. The same 15-second deadline and stale-result rules apply.
+   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or extend the window.
+   - A `safe` retry publishes a share-intent tray then, with that time as `shared_at`. An `unsafe` retry purges at once.
+   - If the last attempt still can't check the photo, purge it, set `purge_reason` to `check_expired`, keep the log, and show the owner a one-time notice in the app plus a label on the log entry: "This photo couldn't be checked within 24 hours, so it was deleted. Your log entry is kept."
+   - Stop retrying if the tray is deleted or quarantined or the account is frozen.
    - There is no retry after `unsafe`, `safe`, quarantine or deletion.
    - A private log can't be shared later.
 
