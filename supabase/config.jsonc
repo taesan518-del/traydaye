@@ -203,7 +203,8 @@
     // Requires enable_refresh_token_rotation = true.
     "refresh_token_reuse_interval": 10,
     // Allow/disallow new user signups to your project. Existing users can still sign in.
-    "enable_signup": true,
+    // TrayDaye: off. Only the redeem-invite Edge Function creates users (AGENTS.md rule 10).
+    "enable_signup": false,
     // Allow/disallow anonymous sign-ins to your project.
     "enable_anonymous_sign_ins": false,
     // Allow/disallow testing manual linking of accounts
@@ -282,13 +283,18 @@
       //   "sender_name": "Admin"
       // },
 
-      // Uncomment to customize email template
-      // "template": {
-      //   "invite": {
-      //     "subject": "You have been invited",
-      //     "content_path": "./supabase/templates/invite.html"
-      //   }
-      // },
+      // TrayDaye signs in with a 6-digit code only, never a link. New users get the
+      // confirmation template on their first code and the magic link template after that.
+      "template": {
+        "confirmation": {
+          "subject": "Your TrayDaye code",
+          "content_path": "./supabase/templates/otp.html"
+        },
+        "magic_link": {
+          "subject": "Your TrayDaye code",
+          "content_path": "./supabase/templates/otp.html"
+        }
+      },
 
       // Uncomment to customize notification email template
       // "notification": {
@@ -447,6 +453,13 @@
       // Allow dynamic client registration
       "allow_dynamic_registration": false
     }
+  },
+
+  // redeem-invite serves signed-out callers, so the gateway doesn't require a JWT; the function
+  // verifies the user itself for its signed-in actions. delete-account always needs a JWT.
+  "functions": {
+    "redeem-invite": { "verify_jwt": false },
+    "delete-account": { "verify_jwt": true }
   },
 
   "edge_runtime": {
