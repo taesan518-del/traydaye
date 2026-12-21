@@ -286,3 +286,35 @@ Changes needed
 - A wave from a previous friendship doesn't count as a wave back.
 
 **Verification:** documentation only. npm, supabase and maestro are not installed in this checkout, so there was nothing to run.
+
+## Final review of main at 6079ba8
+
+No new Blockers found under the requested privacy criteria. This assessment covers the written design. It takes the previously discussed bearer-link behavior and San's accepted owner-only retry window into account.
+
+### Nice to have — Bound the time before save
+
+**privacy-rules.md · Upload and privacy check** and **data-model.md · trays**
+
+If the app closes after upload but before `save-tray`, the reservation cleanup rule applies, but there is no explicit expiry time. Specify a short server-enforced reservation lifetime, reject late saves and test that abandoned objects are removed without a client reconnect.
+
+### Nice to have — Align URL expiry with the check cutoff
+
+**data-model.md · Storage** and **privacy-rules.md · Photo delivery and revocation**
+
+A 60-second owner link issued five seconds before the cutoff can outlast it while deletion is pending. For unchecked photos, cap both link and display expiry at the earlier of the normal expiry and `check_cutoff_at`. Test the already-issued link as well as new requests.
+
+### Nice to have — Specify how owners view their shared trays
+
+**data-model.md · Storage** and **privacy-rules.md · Photo delivery and revocation**
+
+The URL rules cover friends viewing shared trays and owners viewing unshared trays. Add the owner viewing their own safe shared tray to both lists, with an explicit lifetime, so the photo stays available in their personal log.
+
+### Nice to have — Clarify what remains linkable after tray deletion
+
+**data-model.md · analytics_delivery** and **privacy-rules.md · Deletion**
+
+Nulling tray_id removes the database reference. Retained log, share and Bite events still join through log_id, and the log retains its actor's distinct_id. Describe that remaining association instead of calling the ID unlinkable.
+
+## Verdict
+
+Approve
