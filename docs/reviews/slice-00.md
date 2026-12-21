@@ -184,3 +184,75 @@ This replaces "purge after attempt 4" in responses 2, 4 and 15.
 - **What this means for rule 7:** an unchecked photo can stay in private storage, visible only to its owner, for up to 24 hours. San accepts this.
 - **Docs changed:** data-model.md adds `purge_reason`, `next_check_at` and `owner_notice_seen_at` on trays, and widens `attempt` to 1–9. privacy-rules.md replaces Retry step 7. In analytics-events.md, the `share` attempt range is now 1–9.
 - **Tests to add:** retries keep the photo owner-only; a late `safe` result publishes a share-intent tray; an `unsafe` retry purges at once; the purge and notice happen at 24 hours; retries stop when the tray is deleted or quarantined, or the account is frozen.
+
+---
+
+## Second review of main at 4915908
+
+### Blocker 1 — A transferable URL can expose an unchecked or private photo
+
+**data-model.md · Invariants, Storage** and **privacy-rules.md · Who sees what, Photo delivery and revocation**
+
+The owner satisfies the visible-tray rule even while a photo is checking or check_failed. A standard signed URL issued to that owner can be used by a signed-out recipient before any safe result. The same applies to a permanently private log. This is first access by an unauthorized viewer, outside San's accepted ten-minute window after revoking previously authorized friend access.
+
+Restrict ordinary signed Storage links to safe shared photos. For owner-only photos, use short-lived signed links that also require a live owner session at fetch, or withhold remote delivery until eligible. Deny links for uploading, quarantined, purge-pending and purged objects regardless of log visibility. Test replay in a second session and signed out, including while a purge fails.
+
+### Blocker 2 — The final attempt starts at the purge deadline
+
+**data-model.md · Open guesses, trays** and **privacy-rules.md · Upload and privacy check, steps 5–7**
+
+Attempt 9 starts at saved_at plus 24 hours. Its 15-second decision window permits publication after the retention limit. A delayed worker could miss the limit entirely because expiry depends on finishing the last attempt. Running attempts early can also trigger a notice claiming 24 hours elapsed.
+
+Make the 24-hour cutoff independent of attempt count. Start the final attempt early enough to finish, cap every decision deadline at the cutoff and reject late success under the same lock. At expiry deny reads and retries, clear next_check_at and queue verified, retryable deletion even if a worker never ran. Record photo_purged_at only on confirmed absence. Use accurate notice wording for early exhaustion. Test a safe result exactly at expiry and a stalled scheduler.
+
+### Blocker 3 — App analytics can recreate a deleted account's history
+
+**analytics-events.md · Collection boundary** and **privacy-rules.md · Deletion**
+
+The freeze drains only server sends. An offline device can replay hall_visit or invite with the deleted distinct_id after PostHog deletion is confirmed. A wrapper checking field types cannot verify current membership offline.
+
+Require a live account check at dispatch and include both event paths in the deletion barrier. For example, forward app events through an authenticated sender that derives the actor and rejects frozen accounts. Clear local queues on sign-out or deletion. Test reconnecting a second device after deletion and verify no new event is accepted.
+
+### Blocker 4 — Cached pixels can outlast the accepted URL window
+
+**privacy-rules.md · Open guesses, Photo delivery and revocation**
+
+A friend can leave the hall open while the owner blocks them elsewhere. The app refreshes on foreground or refresh, with no explicit expiry action for an already displayed image. The widget also relies on its next refresh. URL expiry alone cannot clear rendered pixels.
+
+Set an absolute display expiry from the original URL for every app and widget image. Remove or replace it by that time unless renewed, even offline or without a remote block notification. Test an idle foreground hall and a delayed widget refresh. Omit widget photos if expiry cannot be enforced.
+
+### Must fix 5 — Input rejection has no terminal state
+
+**data-model.md · Storage, trays, privacy_checks** and **privacy-rules.md · Upload and privacy check, steps 2–3**
+
+Existence can commit a log and start attempt 1 before dimensions and metadata are validated. Storage then requires immediate purge on rejection, but no result or purge reason describes invalid input. Treating this as a retryable error leaves a saved tray waiting for an object that no longer exists.
+
+Validate the actual JPEG, dimensions and metadata before committing saved_at, log and attempt 1. On failure close the reservation to writes, purge with verification and request a retake. Test a mislabeled file and a JPEG with location metadata.
+
+### Must fix 6 — The access matrix omits required privileged reads
+
+**data-model.md · Invariants, Access matrix, analytics_delivery** and **analytics-events.md · Exact common fields**
+
+Only the sender can select the outbox, yet the check service needs the original log context and set_bite needs its log_id. The default invoker also cannot count other friends' Bites under the two-party SELECT policy. The same issue applies to checking a safe decision on behalf of a friend when check rows are owner-only.
+
+Name the privileged operations and their minimum reads. Let a scoped enqueue operation resolve the original log internally. Give bite_counts and the visibility helper only the internal reads needed for filtered counts and a yes/no decision. Keep raw rows and correlation IDs inaccessible to friends. Test these paths with a third friend who can see the count but no individual Bite or check row.
+
+### Must fix 7 — Deleting a tray can silently change the pilot metrics
+
+**data-model.md · analytics_delivery** and **analytics-events.md · Pilot calculations**
+
+The tray FK cascades even undelivered log, share and bite events. A member who logs then deletes before dispatch disappears from that week's loggers. The same deletion after dispatch leaves the event in PostHog. Delivery timing can therefore change week-4 retention. Also, counting distinct log_id across all events counts an old tray again when someone Bites it or a retry finishes in a later week.
+
+Define one deletion policy independent of delivery timing. For historical activity, detach pending events from the deleted tray, retaining only permitted event fields and preserving account deletion controls. Explicitly count log_id only on log events in the relevant week for eligible actors. Test deletion before and after dispatch and a week-4 Bite on a week-1 tray.
+
+### Must fix 8 — Refriending resets the wave limit
+
+**data-model.md · waves, Access matrix** and **analytics-events.md · Events**
+
+Ending a friendship deletes the waves used for the rolling limit and reverse-wave flag. Two members can reconnect immediately and send a second same-direction wave inside 24 hours.
+
+Keep the minimum direction and timestamp needed for the remaining cooldown in service-only state, inaccessible to either former friend. Define whether a reverse wave from the previous friendship counts. Test unfriend and reaccept within the window without resurfacing old interactions.
+
+## Verdict
+
+Changes needed
