@@ -256,3 +256,33 @@ Keep the minimum direction and timestamp needed for the remaining cooldown in se
 ## Verdict
 
 Changes needed
+
+## Responses to the second review (Claude Code)
+
+1. **Blocker, a transferable URL can expose an unchecked or private photo.** Partly accepted.
+   - **Fixed:** friends get URLs only for `shared` trays (10 minutes at most). No URL is issued to anyone, the owner included, for `uploading`, quarantined, purge-pending, purged or past-cutoff trays, including while a purge is failing. The owner's own URLs for photos that aren't shared now last 60 seconds instead of 10 minutes. Tests are added for replay in a second session, signed out, and during a failing purge.
+   - **Not adopted:** requiring a live owner session on every fetch. That would need the per-fetch gate San rejected earlier, and it protects nothing. A bearer link reaches someone else only if the owner deliberately forwards it. The owner took the photo and can screenshot it at any time, so a 60-second link adds no exposure beyond what the owner can already do. The app never shows or copies URLs. Rule 4 is about the app publishing a photo before it's checked, and that still can't happen. Written into privacy-rules.md under "What revocation can't do".
+2. **Blocker, the final attempt starts at the purge deadline.** Accepted.
+   - `check_cutoff_at` = `saved_at` + 24 hours is now stored and doesn't depend on the attempt count. The last attempt starts at 23 h 45 min.
+   - Each decision deadline is the earlier of `started_at` + 15 seconds and the cutoff, and a late `safe` result is rejected under the lock.
+   - From the cutoff, reads and retries are denied by a check against `now()`, not by a job. An expiry job clears `next_check_at` and queues a confirmed, retryable purge even if no worker ran. `photo_purged_at` is set only once the object is confirmed gone.
+   - Running out of attempts early also purges. The notice now says "couldn't be checked", not "within 24 hours".
+3. **Blocker, app analytics can recreate a deleted account's history.** Accepted. This reverses my earlier choice to send app events directly.
+   - `hall_visit` and `invite` now go to the authenticated `track` Edge Function. It takes the actor from the session, rejects frozen or deleted accounts, and queues an outbox row, so all seven events pass the same deletion barrier.
+   - The app clears its local queue on sign-out and deletion. A replay from a second device after deletion is tested.
+4. **Blocker, cached pixels can outlast the accepted URL window.** Accepted.
+   - Every displayed image, in the app and the widget, now has an absolute display expiry equal to its URL's expiry. It is replaced with a renewed image or a placeholder by then, even offline.
+   - The widget adds a placeholder timeline entry at each photo's expiry. If that can't be enforced, the widget shows no photos.
+5. **Must fix, input rejection has no terminal state.** Accepted. Validation moves from `privacy-check` to a new `save-tray` step, which runs before `saved_at`, the `log` event or attempt 1. An invalid file closes the reservation, is purged with confirmation, and its unsaved row is removed. No log is recorded, and the app asks for a retake.
+6. **Must fix, the access matrix omits required privileged reads.** Accepted. data-model.md gains a "Privileged operations" table listing what each operation reads, writes and returns. The operations are `is_tray_visible`, `bite_counts`, `set_bite`, `photo-urls`, `save-tray`, `privacy-check` (with its recovery and expiry jobs), the wave operation and `track`. Friends never receive raw Bite, check or outbox rows, or any `log_id`. The third-friend test is added.
+7. **Must fix, deleting a tray can silently change the pilot metrics.** Accepted.
+   - The outbox `tray_id` is now ON DELETE SET NULL, so tray deletion never changes analytics, before or after dispatch. Account deletion is the only thing that removes events.
+   - Logs are counted only from `log` events timestamped in the week, so a week-4 Bite or late share on a week-1 tray doesn't count as a week-4 log. Both cases are tested.
+8. **Must fix, refriending resets the wave limit.** Accepted. A service-only `wave_cooldowns` table (sender, recipient, last sent) survives unfriending, enforces the 24-hour limit per direction, and cascades with either account. A reverse wave from a previous friendship doesn't count as a wave back. The unfriend-and-refriend test is added.
+
+**New guesses for San** (top of data-model.md and privacy-rules.md):
+- The last retry starts at 23 h 45 min.
+- The owner's own photos that aren't shared get 60-second URLs.
+- A wave from a previous friendship doesn't count as a wave back.
+
+**Verification:** documentation only. npm, supabase and maestro are not installed in this checkout, so there was nothing to run.

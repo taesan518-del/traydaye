@@ -1,8 +1,8 @@
 # Pilot privacy rules
 
 ## Open guesses
-1. Background retries follow the schedule in data-model.md (9 attempts at most, the last at 24 hours). The owner is told about a purge in the app, not by push notification.
-2. Images already on the device stay usable until their signed URL expires (10 minutes at most), unless the app clears them sooner (see Photo delivery).
+1. Background retries follow the schedule in data-model.md (9 attempts at most, the last starting at 23 h 45 min), with a hard cutoff 24 hours after saving. The owner is told about a purge in the app, not by push notification.
+2. A friend's shared photo stays on screen for at most 10 minutes without a fresh URL. The owner's own photo that isn't shared stays for at most 60 seconds.
 
 ## Capture and patient information
 
@@ -19,7 +19,7 @@ Preparing the photo:
 - Photos that fail the check are deleted.
 - Until a photo passes, only its owner can reach it.
 - An unsafe photo is deleted at once.
-- A photo the check can't assess (error or timeout) stays owner-only and unshared while it is retried in the background for up to 24 hours. If it still can't be checked, it is deleted and the owner is told.
+- A photo the check can't assess (error or timeout) stays owner-only and unshared while it is retried in the background. At 24 hours after saving, it is no longer served and is deleted, and the owner is told. This also happens sooner if every attempt has been used.
 - After either deletion, only the owner's category, log timestamps, status and coded check history are kept.
 - No moderator opens private images.
 - No detection method guarantees zero misses. San accepts this remaining risk for the pilot.
@@ -47,14 +47,14 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - Upload, completion and cleanup run one at a time, and a second write of the same photo is rejected.
    - Abandoned reservations expire and orphan objects are purged.
    - A retake always uses a new tray ID.
-2. **Save.** Confirm the object exists before setting `saved_at`, once.
-   - Every tray, private or shared, then moves to `checking` with attempt 1 in the same transaction.
+2. **Save.** `save-tray` validates the stored object before anything is saved: it must be a real JPEG, 1080 × 1080, with no EXIF, GPS or other metadata.
+   - If the file is invalid, close the reservation to writes, purge the object and confirm it's gone, remove the unsaved row, and ask the user to retake. No log or event is recorded.
+   - If it is valid, set `saved_at` and `check_cutoff_at` once. Every tray, private or shared, then moves to `checking` with attempt 1 in the same transaction.
    - Status can never be chosen by writing it directly.
    - The `log` event is sent only after the save succeeds.
 3. **Check.** Only the privacy-check Edge Function uses paid Gemini, and only on the tray's own photo.
-   - It authenticates the owner who started it and finds the photo on the server side.
+   - It runs either for the authenticated owner who saved the tray or as the scheduled recovery job, and it finds the photo on the server side.
    - It requires a live, saved row in `checking` with a matching pending attempt, and claims the work once under a lock.
-   - It confirms the photo is 1080 × 1080 with no metadata.
    - It never accepts a URL, owner ID, prompt or result from the user.
    - It sends the image with no account identifiers. Gemini and service-role keys live only in Edge Function secrets.
 4. **Detect.** A fixed prompt looks for:
@@ -65,22 +65,24 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - `patient_document`: charts, slips, labels and appointment lists
 
    A plain equipment brand name on its own is allowed. Text in the image is treated as data, not instructions. Only a validated response using the allowed codes is accepted.
-5. **Decide.** Within 15 seconds of `started_at`, lock the tray and the attempt again.
+5. **Decide.** Before the attempt's deadline, lock the tray and the attempt again. The deadline is the earlier of `started_at` + 15 seconds and `check_cutoff_at`.
    - Confirm the owner is still live and the photo, status and pending attempt still match. Commit the result, duration and tray status in one transaction.
    - Only a clear `safe` response with no reasons passes. A share-intent tray then becomes `shared` with a server `shared_at`. A private-intent tray becomes `private`.
    - `unsafe` makes the tray `blocked`, records the coded reasons and purges the photo at once.
    - Errors and malformed or ambiguous answers are recorded as `error` and make the tray `check_failed`.
    - Raw requests and responses are never logged.
-6. **Timeout.** At or after the 15-second deadline, the attempt is recorded as `timeout` and the tray becomes `check_failed`, even if a safe answer arrives later.
+6. **Timeout.** At or after the deadline, the attempt is recorded as `timeout` and the tray becomes `check_failed`, even if a safe answer arrives later.
    - A recovery job expires abandoned attempts.
    - A failed transaction leaves the tray unshared.
    - Duplicate, stale, deleted or superseded results are discarded.
    - Nothing is published if transport, storage or the database fails.
 7. **Retry.** After an `error` or `timeout`, the photo stays owner-only and unshared. The recovery job retries it in the background, only for a live `check_failed` tray with its original photo.
-   - Follow the schedule in data-model.md, for up to 24 hours after `saved_at`. Attempts are numbered 1 to 9. Each retry locks the row and creates the next pending attempt together with the move back to `checking`. The same 15-second deadline and stale-result rules apply.
-   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or extend the window.
+   - Follow the schedule in data-model.md. Attempts are numbered 1 to 9, and the last one starts at 23 h 45 min, so it can finish before the cutoff. Each retry locks the row and creates the next pending attempt together with the move back to `checking`. The same deadline and stale-result rules apply.
+   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or move the cutoff.
    - A `safe` retry publishes a share-intent tray then, with that time as `shared_at`. An `unsafe` retry purges at once.
-   - If the last attempt still can't check the photo, purge it, set `purge_reason` to `check_expired`, keep the log, and show the owner a one-time notice in the app plus a label on the log entry: "This photo couldn't be checked within 24 hours, so it was deleted. Your log entry is kept."
+   - **The cutoff stands on its own.** From `check_cutoff_at`, a tray without a `safe` result can't be served or retried, because the check compares against the current time and doesn't wait for any job. A `safe` result at or after the cutoff is rejected under the lock.
+   - An expiry job clears `next_check_at` and queues a confirmed, retryable purge, even if no retry worker ever ran. If all 9 attempts have failed before the cutoff, the purge runs straight away. `photo_purged_at` is set only once the object is confirmed gone.
+   - After the purge, set `purge_reason` to `check_expired` and keep the log. Show the owner a one-time notice in the app plus a label on the log entry: "This photo couldn't be checked, so it was deleted. Your log entry is kept."
    - Stop retrying if the tray is deleted or quarantined or the account is frozen.
    - There is no retry after `unsafe`, `safe`, quarantine or deletion.
    - A private log can't be shared later.
@@ -88,20 +90,25 @@ A `patient_info` report quarantines the object for everyone straight away and st
 ## Photo delivery and revocation
 
 Getting a photo:
-- Photos are served only through signed URLs from the `photo-urls` Edge Function. It applies the full visible-tray rule when it issues them, and each URL lasts at most 10 minutes.
+- Photos are served only through signed URLs from the `photo-urls` Edge Function. It applies the full visible-tray rule when it issues them.
+- **Friends:** `shared` trays only, and each URL lasts at most 10 minutes.
+- **The owner's own photo that isn't shared** (`checking`, `check_failed` before the cutoff, or `private`): each URL lasts at most 60 seconds.
+- **Never issued:** URLs for `uploading`, quarantined, purge-pending, purged or past-cutoff trays, to anyone, including the owner and including while a purge is failing.
 - Clients can't download directly and can't create signed URLs themselves.
 - Service keys, bucket URLs and signatures are never written to logs.
 
 What the app clears:
 - The app keeps images in memory only. On sign-out, report, block, unfriend or deletion it clears the affected images and drops any URLs it holds for them.
-- It asks for fresh URLs when it returns to the foreground and when it refreshes. If it can't get one, it shows a placeholder.
+- **Display expiry.** Every displayed image, in the app and in the widget, has an absolute expiry equal to its URL's expiry. By then it is replaced with a renewed image, or with a placeholder if renewal fails. This applies offline and with no remote notice, so an idle screen can't show a revoked photo past the window.
+- The app also asks for fresh URLs when it returns to the foreground and when it refreshes.
 
 What revocation can't do:
-- An unexpired URL keeps working for its remaining lifetime, at most 10 minutes. The pilot accepts that window.
+- An unexpired URL, and the image on screen, last for the rest of their lifetime: at most 10 minutes for friends and 60 seconds for the owner. The pilot accepts that window.
+- A signed URL works for anyone who holds it. The app never shows or copies URLs. The owner could still forward their own 60-second link, but that gives no more than a screenshot of their own photo would. Friends' links are only ever for photos that passed the check.
 - Revocation can't recall pixels already delivered, or screenshots.
 
 The optional iPhone widget:
-- It uses the same `photo-urls` rules. It may cache images only until their URL expires, and it drops them on its next refresh after a revocation.
+- It uses the same `photo-urls` rules. Each timeline entry with a photo is followed by a placeholder entry at the URL's expiry, so the image disappears even if the widget never refreshes. If that can't be enforced, the widget shows no photos.
 - Drop the widget if it isn't finished by 11 January 2027.
 
 ## Reporting
@@ -120,14 +127,14 @@ What happens next:
 
 1. **Start.** The owner's session must be authenticated, or the operation is San's authorized moderation. Clients can't delete rows or objects directly.
    - Lock the target, then mark the tray `deleting` or set `profiles.deleting_at`.
-   - For an account, revoke its sessions and refuse new writes, uploads, checks, photo URLs and analytics.
+   - For an account, revoke its sessions and refuse new writes, uploads, checks, photo URLs and analytics on both paths. `track` rejects frozen or deleted accounts, so an offline device replaying app events afterwards is refused. The app clears its local event queue on sign-out and deletion.
    - Let in-flight work finish, and stop anything from completing after the freeze.
 2. **Purge.** Delete the exact tray key, or every object under the account's prefix, through the Storage API, including incomplete uploads.
    - Confirm the object is gone before removing its database reference. An object that's already gone counts as success.
    - On failure, keep an inaccessible tombstone and retry. Keep reconciling staged uploads and failed purges until none are left.
    - Never report completion early.
 3. **Remove rows.**
-   - **A tray:** delete its row after the purge. Bites, check attempts and markers cascade, and report links to it are set to null.
+   - **A tray:** delete its row after the purge. Bites, check attempts and markers cascade, and report links to it are set to null. Analytics events stay: they carry only the unlinkable `log_id`, and their `tray_id` is set to null.
    - **An account:** delete the PostHog person and their events and confirm that finished, then remove the Auth user.
      - In the same database transaction, tally reports against the account by reason only, with no IDs or times, before the cascades run.
      - Delete reports the user filed and reports against them, along with all other user data, through cascades.

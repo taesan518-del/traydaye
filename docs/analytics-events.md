@@ -2,7 +2,7 @@
 
 ## Open guesses
 1. `bite` identifies the tray by its `log_id` correlation ID, not the database `tray_id`, so no database keys go to PostHog.
-2. `hall_visit` and `invite` are sent from the app, because the server can't observe them. Every other event goes through the server outbox (`analytics_delivery` in data-model.md).
+2. `hall_visit` and `invite` are reported by the app to the authenticated `track` Edge Function. All seven events go through the server outbox (`analytics_delivery` in data-model.md).
 
 ## Collection boundary
 
@@ -17,8 +17,10 @@ What we must never send:
 
 How sending works:
 - **Server events:** a server emitter sends them from the outbox.
-- **App events:** the app sends them through a single wrapper that holds the field allowlist. Unlisted fields and invalid values are rejected before sending, on both paths.
-- **Deletion:** pending server sends are cancelled, and the person and their events are removed from PostHog.
+- **App events:** the app posts `hall_visit` and `invite` to `track`. It takes the actor from the session, rejects frozen or deleted accounts, and queues an outbox row. The app never calls PostHog directly. Unlisted fields and invalid values are rejected on every path.
+- **Local queue:** the app may hold unsent app events while offline, but clears them on sign-out and deletion. A replay after deletion is rejected by `track`.
+- **Account deletion:** pending sends are cancelled, and the person and their events are removed from PostHog. It is the only thing that removes events.
+- **Tray deletion:** events are unchanged, whether delivered or not (see data-model.md, analytics_delivery).
 
 ## Exact common fields
 
@@ -51,10 +53,10 @@ The extra fields below are the complete list for each event. Each committed even
 | sign_up | Redemption service, after the account and starter grants are finalized; once per account | None |
 | log | Save service, once, after the upload and the `saved_at` commit; either button | `log_id` UUID, `intent` enum `private` or `share` |
 | share | privacy-check, after each committed attempt on a share-intent tray, including background retries and deadline recovery | `log_id` UUID, `attempt` integer 1 to 9, `result` enum `safe`, `unsafe`, `error` or `timeout` |
-| hall_visit | App, each time the hall is opened in the foreground | `friends_shown` nonnegative integer, `new_count` integer from zero to `friends_shown` |
-| wave | Server, on a committed wave from the sender | `is_wave_back` boolean, true if a wave in the other direction happened in the previous 24 hours |
+| hall_visit | App via `track`, each time the hall is opened in the foreground | `friends_shown` nonnegative integer, `new_count` integer from zero to `friends_shown` |
+| wave | Server, on a committed wave from the sender | `is_wave_back` boolean, true if a wave in the other direction happened in the previous 24 hours, within the current friendship |
 | bite | Server, when a Bite is committed or removed through `set_bite` | `log_id` UUID of the tray's log, `action` enum `added` or `removed` (`pilot_day` is a common field) |
-| invite | App, when the friend code is copied or the friend-link share sheet closes; once per attempt | `method` enum `copy_code` or `share_sheet`, `outcome` enum `completed`, `cancelled`, `failed` or `unknown` |
+| invite | App via `track`, when the friend code is copied or the friend-link share sheet closes; once per attempt | `method` enum `copy_code` or `share_sheet`, `outcome` enum `completed`, `cancelled`, `failed` or `unknown` |
 
 Meaning of the fields:
 - **invite:**
@@ -86,8 +88,9 @@ Measures:
 - **Active members** are the distinct eligible actors with a `log`, `hall_visit`, `wave`, `bite` or `invite` that week.
   - This measures recorded participation.
   - It leaves out sign-up alone, background checks, and app opens with no tracked action.
-- **Logs per active member** is the week's distinct `log_id` count divided by active members.
-- **Share of logs shared** is the fraction of that week's distinct logs with at least one `safe` share by the cutoff.
+- **Counting logs.** Logs are counted only from `log` events whose timestamp falls in the week, for eligible actors. `bite` and `share` events never count as logs, even though they carry a `log_id`.
+- **Logs per active member** is the week's distinct `log_id` count on `log` events, divided by active members.
+- **Share of logs shared** is the fraction of that week's logs (counted as above) with at least one `safe` share by the cutoff.
   - Join on `distinct_id` and `log_id` across weeks.
   - Private and failed logs are in the denominator. Each log counts at most once.
 - **Waves per active member** is the week's deduplicated wave count divided by active members. Count sent waves only.

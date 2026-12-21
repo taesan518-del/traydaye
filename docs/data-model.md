@@ -1,10 +1,11 @@
 # Pilot data model
 
 ## Open guesses
-1. Background retry schedule after an `error` or `timeout`: attempts at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 24 h after `saved_at`, so 9 attempts at most. The owner's "Try again" runs the next scheduled attempt early, but doesn't add attempts or extend the 24 hours.
-2. Signed photo URLs last at most 10 minutes.
+1. Background retry schedule after an `error` or `timeout`: attempts start at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 23 h 45 min after `saved_at`, so 9 attempts at most. The hard cutoff is `check_cutoff_at` = `saved_at` + 24 hours, whatever the attempt count. The owner's "Try again" runs the next scheduled attempt early, but doesn't add attempts or move the cutoff.
+2. Signed photo URLs last at most 10 minutes for a friend's shared photo, and 60 seconds for the owner's own photo that isn't shared.
 3. A display name is the first name San enters on the member's invite. Nobody can change it in the app.
 4. The owner is told about a purge in the app (a one-time notice and a label on the log entry), not by push notification, since the pilot has no push notifications.
+5. A reverse wave sent before the current friendship was accepted doesn't make a new wave a "wave back".
 
 ## Invariants
 
@@ -95,19 +96,28 @@ A block deletes any pending or accepted friendship in the same transaction. Unbl
 | intent | enum `private`, `share` | fixed at capture |
 | status | enum | `uploading`, `checking`, `private`, `shared`, `blocked`, `check_failed`, `deleting` |
 | created_at | timestamptz | |
-| saved_at | timestamptz null | set once, when the upload is verified |
+| saved_at | timestamptz null | set once by `save-tray`, after the file is validated |
+| check_cutoff_at | timestamptz null | `saved_at` + 24 hours, set with `saved_at` |
 | shared_at | timestamptz null | only `shared` rows have it; cleared on quarantine or deletion |
-| photo_purged_at | timestamptz null | set when the object is deleted but the log is kept |
+| photo_purged_at | timestamptz null | set only after the object's absence is confirmed; the log is kept |
 | purge_reason | enum null | `unsafe`, `check_expired`, `patient_info_report`; set with `photo_purged_at` |
-| next_check_at | timestamptz null | when the background retry runs next; set only while `check_failed` |
+| next_check_at | timestamptz null | when the background retry runs next; set only while `check_failed` and before `check_cutoff_at`; cleared at the cutoff |
 | owner_notice_seen_at | timestamptz null | set once by the owner after seeing the purge notice |
 
 Every photo is checked, whatever its intent:
-1. A new tray starts as `uploading`. When the upload is verified it becomes `checking` with attempt 1.
+1. A new tray starts as `uploading`. The `save-tray` function then validates the stored object: it must be a real JPEG, 1080 × 1080, with no metadata.
+   - If the file is valid, one transaction sets `saved_at` and `check_cutoff_at`, moves the tray to `checking` with attempt 1, and queues the `log` event.
+   - If the file is invalid, the reservation is closed to writes, the object is purged and its absence confirmed, and the unsaved row is removed. No log or event is recorded, and the app asks for a retake.
 2. A `safe` result makes it `private` (private intent) or `shared` (share intent).
 3. An `unsafe` result makes it `blocked` and purges the object.
-4. An `error` or `timeout` result makes it `check_failed`. The photo stays owner-only and unshared, and the server retries it in the background on the schedule above, for up to 24 hours after `saved_at`. A later `safe` or `unsafe` result applies as in steps 2 and 3. If the last attempt still can't check it, the object is purged, `purge_reason` becomes `check_expired`, and the owner is notified in the app.
-5. Retries stop if the tray is being deleted, quarantined or its account frozen.
+4. An `error` or `timeout` result makes it `check_failed`. The photo stays owner-only and unshared, and the server retries it in the background on the schedule above. A later `safe` or `unsafe` result applies as in steps 2 and 3.
+5. **Cutoff.** `check_cutoff_at` holds no matter how many attempts have run or whether a worker ran at all.
+   - Each attempt's decision deadline is the earlier of `started_at` + 15 seconds and `check_cutoff_at`. A `safe` result at or after the cutoff is rejected under the same lock.
+   - From the cutoff, a tray without a `safe` result is denied to `photo-urls` and to retries by rule, because the check compares against `now()` and doesn't wait for a job.
+   - An expiry job clears `next_check_at` and queues a confirmed, retryable purge with `purge_reason` = `check_expired`.
+   - If all 9 attempts fail before the cutoff (because the owner used "Try again"), the same purge runs straight away.
+   - The owner is notified in the app.
+6. Retries stop if the tray is being deleted, quarantined or its account frozen.
 
 The status can never be set by writing it directly. There is no caption and no client-supplied path. Category totals count the owner's saved logs by `saved_at`, including blocked, failed and purged ones.
 
@@ -122,7 +132,7 @@ The status can never be set by writing it directly. There is no caption and no c
 | model | enum | approved Gemini model IDs |
 | duration_ms | int null | nonnegative, set once |
 
-No text from the model is stored.
+No text from the model is stored. An attempt's decision deadline is the earlier of `started_at` + 15 seconds and the tray's `check_cutoff_at`.
 
 ### bites
 | column | type | notes |
@@ -141,7 +151,16 @@ Each friend can give one Bite per tray and can undo it. You can't Bite your own 
 | to_id | uuid | recipient, different from from_id |
 | created_at | timestamptz | |
 
-Each direction allows one wave per rolling 24 hours, checked under the pair lock. A reverse wave is allowed straight away. Waves are never generated by the system.
+Each direction allows one wave per rolling 24 hours, checked under the pair lock against `wave_cooldowns`. A reverse wave is allowed straight away. Waves are never generated by the system.
+
+### wave_cooldowns
+| column | type | notes |
+|---|---|---|
+| from_id | uuid | composite PK with to_id |
+| to_id | uuid | |
+| last_sent_at | timestamptz | |
+
+This table is service-only, and neither member can read it. It isn't cleared when a friendship ends, so unfriending and refriending can't reset the 24-hour limit. Rows cascade with either account. `is_wave_back` is true only if the reverse `last_sent_at` is within 24 hours and after the current friendship's `responded_at`.
 
 ### hall_seen
 | column | type | notes |
@@ -208,14 +227,14 @@ There is no public catalog of reward names.
 San awards achievements by hand, and the linked item is granted in the same transaction. Nothing is awarded automatically. Other members' avatars are drawn from the profile rendering data, which holds only the equipped slot and art key. The bundled art can't hide that an asset exists, so achievement names, criteria and item mappings stay on the server until earned.
 
 ### analytics_delivery
-This outbox holds only the events the server commits: `sign_up`, `log`, `share`, `wave` and `bite`. `hall_visit` and `invite` are sent from the app (see analytics-events.md).
+This outbox holds all seven events. `sign_up`, `log`, `share`, `wave` and `bite` are queued by the server action. `hall_visit` and `invite` are queued by the authenticated `track` function (see analytics-events.md).
 
 | column | type | notes |
 |---|---|---|
 | event_id | uuid PK | random; sent as `$insert_id` |
 | actor_id | uuid | |
-| tray_id | uuid null FK trays, cascade | `log`, `share` and `bite` only |
-| event | enum | `sign_up`, `log`, `share`, `wave`, `bite` |
+| tray_id | uuid null FK trays, SET NULL | `log`, `share` and `bite` only; set to null when the tray is deleted |
+| event | enum | `sign_up`, `log`, `share`, `wave`, `bite`, `hall_visit`, `invite` |
 | occurred_at | timestamptz | |
 | app_version | enum | approved builds |
 | platform | enum `ios`, `android` | |
@@ -225,6 +244,10 @@ This outbox holds only the events the server commits: `sign_up`, `log`, `share`,
 | result | enum null | `share` only |
 | is_wave_back | boolean null | `wave` only |
 | action | enum `added`, `removed` null | `bite` only |
+| friends_shown | int null | `hall_visit` only |
+| new_count | int null | `hall_visit` only |
+| method | enum null | `invite` only |
+| outcome | enum null | `invite` only |
 | delivered_at | timestamptz null | |
 
 A check constraint requires exactly the fields for each event. There is no free-form JSON.
@@ -234,6 +257,8 @@ Delivery rules:
 - The `log` row is the source of the `log_id` and the original build details used by later `share` events. There is one `sign_up` per actor and one `share` per tray and attempt.
 - Only the event fields are sent, never the whole row.
 - Delivered rows are kept until collection ends or the account is deleted, so retries can be suppressed.
+- **Tray deletion** doesn't change analytics, whether the event has been delivered or not. Pending events still send, with `tray_id` set to null. They carry only `log_id`, which can't be linked to anything once the tray is gone.
+- **Account deletion** is the only thing that removes events: pending rows are cancelled and PostHog events are deleted.
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ## Access matrix
@@ -242,7 +267,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 
 | Table | SELECT | INSERT | UPDATE | DELETE |
 |---|---|---|---|---|
-| analytics_delivery | Sender service | Action services | Sender marks delivery once | Service after collection; parent cascades |
+| analytics_delivery | Sender service; `privacy-check` and `set_bite` read the tray's `log` row internally (see Privileged operations) | Action services and `track` | Sender marks delivery once | Service after collection; account cascade |
 | profiles | Self in full; friends get name, id and equipped outfit; the exact code lookup above; lifecycle service checks live status | Via redemption | Self `outfit` only; service sets `deleting_at` | Account cascade only |
 | cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
@@ -251,6 +276,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
+| wave_cooldowns | Wave operation only | Wave operation | Wave operation | Account cascade only |
 | hall_seen | Self as viewer, on a friend's visible tray | Same as SELECT | None | None |
 | reports | Reporter; San for moderation; deletion service for the tally | Via self, on a visible other profile or a friend's visible tray | San changes status only | Account cascade only |
 | report_reasons | San and deletion service | Deletion service | Deletion service increments total | None |
@@ -263,6 +289,21 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.
 - It counts only biters who can still see the tray and have no block in either direction with the viewer or the owner.
 - It never returns who bit.
+
+## Privileged operations
+
+These run as definer or with the service role. Each reads only what is listed here and returns only what is listed here. Friends never receive raw Bite, check or outbox rows, or any `log_id`.
+
+| operation | reads | writes | returns |
+|---|---|---|---|
+| `is_tray_visible(viewer, tray)` (private helper) | trays, friendships, blocks, reports, profiles (live status) | nothing | yes or no |
+| `bite_counts(tray_ids)` | the helper, bites, blocks | nothing | a count for each visible tray |
+| `set_bite(tray_id, on, app_version, platform)` | the helper, bites, the tray's `log` row in analytics_delivery (for `log_id`) | bites, the `bite` outbox row | nothing |
+| `photo-urls` (Edge) | the helper, trays | nothing | signed URLs (see Storage) |
+| `save-tray` (Edge) | the caller's `uploading` tray and its object | trays, privacy_checks, the `log` outbox row | the saved status |
+| `privacy-check` and its recovery and expiry jobs (Edge) | the tray, its object, privacy_checks, the tray's `log` row (for `log_id` and build details) | trays, privacy_checks, the `share` outbox row, purge requests | nothing to clients |
+| wave operation | friendships, blocks, wave_cooldowns, profiles (live status) | waves, wave_cooldowns, the `wave` outbox row | nothing |
+| `track` (Edge) | profiles (live status of the caller) | the `hall_visit` or `invite` outbox row | nothing |
 
 When a friendship ends, that pair's waves, Bites and hall markers are removed internally so they can't reappear if the two become friends again. This cleanup trigger is the only extra DELETE privilege on those three tables.
 
@@ -278,10 +319,14 @@ Upload:
 - The bucket limits uploads to JPEG and at most 1 MB.
 - The only client INSERT allowed is one upload, by the authenticated owner, into the empty key of their own `uploading` tray.
 - Clients have no UPDATE, upsert, DELETE, copy, move, listing or direct download. Nothing can overwrite a stored photo, not even its owner.
-- `privacy-check` confirms the file is 1080 × 1080 with no metadata before calling Gemini. Anything else is rejected and purged.
+- `save-tray` validates the file before the log is saved (see trays). `privacy-check` only reads files that passed.
 
 Reading and URLs:
-- The Edge Function `photo-urls` takes tray IDs and applies the visible-tray rule for the caller. It returns signed URLs that last at most 10 minutes and leaves out inaccessible IDs. Clients can't create signed URLs any other way.
+- The Edge Function `photo-urls` takes tray IDs and applies the visible-tray rule for the caller. It leaves out inaccessible IDs. Clients can't create signed URLs any other way.
+- **Friends** get a URL only for a `shared` tray, lasting at most 10 minutes.
+- **The owner** gets a URL for their own `checking`, `check_failed` (before `check_cutoff_at`) or `private` tray, lasting at most 60 seconds.
+- **No URL** is issued for an `uploading`, `blocked` (quarantined or purge pending), `deleting` or purged tray, or for any unchecked tray at or after its cutoff. This holds for everyone, including the owner and including while a purge is failing.
+- Each response includes the URL's expiry time, which clients use as the display expiry (see privacy-rules.md).
 - Only `privacy-check` reads photo contents directly.
 
 Deletion:
@@ -296,3 +341,15 @@ Deletion:
 - **Attacks and races:** probes about unrelated pairs, changing a friendship's IDs, concurrent accept and block, mixed hidden and visible IDs (in `bite_counts` and `photo-urls`), arbitrary outfit keys, spoofed reports, and hall-marker FK probes.
 - **After changes:** repeat the checks after a report and after deletion.
 - **End to end:** object replacement, URL expiry, failed cleanup, late check decisions, purging of unsafe photos at once, background retries keeping a failed photo owner-only, and the purge and owner notice after 24 hours without a result.
+- **Second review:**
+  - URL replay in a second session and signed out, including while a purge is failing.
+  - No URL for `uploading`, quarantined, purge-pending, purged or past-cutoff trays.
+  - A `safe` result exactly at `check_cutoff_at`, and a stalled scheduler: the expiry still happens and reads are still denied.
+  - Exhausting attempts early, which gives the purge and the neutral notice.
+  - A mislabelled file and a JPEG with location metadata, which give no log, a purge and a retake.
+  - A third friend who sees a count but no Bite, check or outbox row.
+  - Tray deletion before and after dispatch, which leaves metrics unchanged.
+  - A week-4 Bite on a week-1 tray, which doesn't count as a week-4 log.
+  - Unfriend and refriend inside 24 hours, which blocks a second wave in the same direction and brings back no old interactions.
+  - An app event replayed by a second device after account deletion is rejected.
+  - Display expiry with an idle foreground hall and a delayed widget refresh.
