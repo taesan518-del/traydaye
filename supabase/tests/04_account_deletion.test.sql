@@ -2,6 +2,13 @@
 begin;
 select plan(14);
 
+-- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
+-- Everything here is rolled back at the end.
+delete from public.analytics_delivery;
+delete from public.cohort_invites;
+delete from private.invite_failures;
+delete from auth.users;
+
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at)
 values
   ('00000000-0000-0000-0000-0000000000a1', 'leaving@example.test', now(), 'authenticated', 'authenticated', now() - interval '2 days'),

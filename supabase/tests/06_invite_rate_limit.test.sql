@@ -2,6 +2,13 @@
 begin;
 select plan(19);
 
+-- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
+-- Everything here is rolled back at the end.
+delete from public.analytics_delivery;
+delete from public.cohort_invites;
+delete from private.invite_failures;
+delete from auth.users;
+
 insert into public.cohort_invites (code, display_name, expires_at)
 values
   ('ABCDE23456', 'Sam', now() + interval '7 days'),
