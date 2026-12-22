@@ -5,10 +5,11 @@ name: An invalid invite code is refused
 - clearKeychain
 - launchApp:
     clearState: true
+# A cold launch after clearState can take over 20 s on a busy machine (Codex's first run).
 - extendedWaitUntil:
     visible:
       id: invite-screen
-    timeout: 20000
+    timeout: 60000
 - tapOn:
     id: invite-code-input
 - inputText: ZZZZZ99999
@@ -23,10 +24,11 @@ name: An invalid invite code is refused
     id: email-screen
 - clearState
 - launchApp
+# A cold launch after clearState can take over 20 s on a busy machine (Codex's first run).
 - extendedWaitUntil:
     visible:
       id: invite-screen
-    timeout: 20000
+    timeout: 60000
 - tapOn:
     id: invite-code-input
 - inputText: ABC

@@ -7,10 +7,11 @@ appId: com.traydaye.app
     clearState: true
 - runScript: ../scripts/pick_invite.js
 - runScript: ../scripts/new_email.js
+# A cold launch after clearState can take over 20 s on a busy machine (Codex's first run).
 - extendedWaitUntil:
     visible:
       id: invite-screen
-    timeout: 20000
+    timeout: 60000
 - tapOn:
     id: invite-code-input
 - inputText: ${output.inviteCode}
