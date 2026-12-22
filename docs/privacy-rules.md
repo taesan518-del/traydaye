@@ -9,11 +9,9 @@
 Before capture:
 - The camera screen shows "Set-ups only, before the patient comes in". Camera only.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
-- Display names are first names San enters on the invite. Members can't edit them. Use only the fixed fields in data-model.md.
-- **From open sign-up** (docs/spec.md; a later slice, and the code uses invites until then), members type their own first name once, when joining.
-  - It is the only text a member can enter that others see. It takes 1 to 30 letters, with no digits, spaces or symbols.
-  - The screen says "Your own first name. Never a patient's." and asks them to confirm it.
-  - Letters alone can't prove a name is real or suitable, so members can report a profile and San can correct the name or remove the account.
+- Use only the fixed fields in data-model.md.
+- **Names now:** display names are first names San enters on the invite. Members can't edit them.
+- **Names from the open sign-up slice:** members enter their own full name and choose a username when joining. They can't change them in the app. These are the only text fields members fill in that others can see. A name or username that includes patient information breaks rule 7, and members can report it.
 
 Preparing the photo:
 - Resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field, and keep it to 1 MB at most.
@@ -34,9 +32,9 @@ A `patient_info` report quarantines the object for everyone straight away and st
 
 - **Owner only:** their private log, category totals and check history. Nobody else can see an `uploading`, `checking`, `private`, `blocked` or `check_failed` tray, or its photo. A blocked tray has no photo left to retrieve.
 - **Friends:** they see shared trays only through the visible-tray rule in data-model.md. A pending request doesn't count, and nor does a past friendship.
-- **Becoming friends:** both people must agree. Opening an "add me" link only lets someone send a request, and the link's owner accepts or declines.
-- **San as a first friend** (from open sign-up): a new member is offered this once and can say no. San has agreed in advance, so yes takes effect straight away. The offer must say that the two will see each other's shared trays. Private logs aren't shared with San.
-- **Other members:** they can only look up an exact, valid friend code, which returns the limited profile view. The person receiving a request sees the same view of its sender.
+- **Other members** (from the friends slice): any signed-in member can search for any other by first name, last name, full name or username. They see the name, username and avatar, and nothing else. The person receiving a friend request sees the same about its sender.
+- **San:** can see member names and usernames in the Supabase dashboard.
+- **No extra privacy settings:** members can't hide from search, except by blocking someone.
 - **No access:** signed-out users, accounts being deleted, and any two people with a block in either direction see none of each other's content.
 - **Own records:** a blocker keeps their own block record. A reporter keeps their own report records but can't see hidden targets.
 - **Waves, Bites, markers and wardrobe:**
@@ -44,7 +42,7 @@ A `patient_info` report quarantines the object for everyone straight away and st
   - Only the biter and the tray owner see a Bite row, and other eligible viewers see filtered counts.
   - Hall markers belong to the viewer.
   - Awards and wardrobe are private, except the outfit currently worn.
-- **Blocking:** a block in either direction removes the friendship and the pair's interactions in one transaction. Pending requests are rejected and later lookups fail. After unblocking, the two need a new request and acceptance.
+- **Blocking:** a block in either direction removes the friendship and the pair's interactions in one transaction. Pending requests are removed, and neither person can find the other in search or send a request. After unblocking, the two need a new request and acceptance.
 
 ## Upload and privacy check
 
@@ -148,24 +146,15 @@ What happens next:
    - Retry external steps safely; they are written to run more than once.
    - Don't promise a backup expiry until the provider's settings are confirmed.
 
-## Open sign-up (later slice)
-
-Anyone with the TestFlight link can join, so members may be strangers to San and to each other. docs/spec.md lists everything that must be in place first. The privacy rules are:
-- **Before launch:** report, block and account deletion all work, including between people who only share a pending request.
-- **Notice first:** the pilot privacy notice is shown before a person enters their email.
-- **Email addresses** stay in Auth. They are used only for sign-in codes. No screen or answer reveals whether an address has an account.
-- **Abuse limits** store keyed hashes of email and network addresses, never the originals, and only for as long as the limit runs. They are never used for analytics.
-- **"Add me" links** carry a random code with no name or email in it. A member can replace theirs at any time, and the old one stops working.
-- **Removed accounts:** no list of removed people is kept, so someone could return with a new address. Changing that needs San's decision, because it affects the deletion promise.
-
 ## External processing (pilot privacy notice)
 
 The notice must describe:
+- That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.
 - Database and photo storage hosted in Sydney.
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 
-What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, "add me" links or their codes, report data or free text.
+What never goes to PostHog or Sentry: images, paths, labels, model findings, names, usernames, search text, email addresses, invite codes, report data or free text.
 - Turn off session replay and automatic payload capture.
 - A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
 - Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.

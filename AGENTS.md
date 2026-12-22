@@ -5,7 +5,7 @@ TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (
 
 docs/spec.md is the source of truth for scope. If a task asks for something not in it, stop and ask San.
 
-**Joining is changing.** San decided on 23 Dec 2026 that the pilot has open sign-up. It is its own later slice, after the privacy check and before launch. Until that slice is merged, the code still uses single-use invites, and other slices must leave that in place. See "Open sign-up" in docs/spec.md.
+**Open sign-up replaces invites** (San, 23 Dec 2026). The order is: privacy check, then the open sign-up slice, then the friends slice (search, requests and the welcome offer), all before launch. Until the open sign-up slice is merged, the code keeps using invites, and other slices leave that in place.
 
 ## Stack
 - Expo, current stable SDK as pinned in package.json (do not upgrade), TypeScript strict, Expo Router.
@@ -31,9 +31,8 @@ A task is not done until all of these pass.
 7. No field anywhere stores patient information.
 8. Database changes only through new migration files. Never edit an applied migration.
 9. No new library without a reason written in the review request.
-10. Do not build: user search, Explore, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
-11. Open sign-up is built only in its own slice, and is never switched on before every item under "What open sign-up needs to stay safe" in docs/spec.md is done. Only our server creates accounts: Supabase Auth's own public sign-up stays off.
-12. Nobody becomes friends without both people agreeing. The one advance yes is San's, for the welcome offer.
+10. Build open sign-up only in the open sign-up slice, and member search only in the friends slice, as docs/spec.md describes them. Nobody becomes friends automatically.
+11. Do not build: Explore, "add me" links, extra privacy settings, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
 
 ## Working agreement
 - One slice per branch, slice/NN-short-name, in small commits.
