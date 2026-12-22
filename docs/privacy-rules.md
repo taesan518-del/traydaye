@@ -10,6 +10,10 @@ Before capture:
 - The camera screen shows "Set-ups only, before the patient comes in". Camera only.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
 - Display names are first names San enters on the invite. Members can't edit them. Use only the fixed fields in data-model.md.
+- **From open sign-up** (docs/spec.md; a later slice, and the code uses invites until then), members type their own first name once, when joining.
+  - It is the only text a member can enter that others see. It takes 1 to 30 letters, with no digits, spaces or symbols.
+  - The screen says "Your own first name. Never a patient's." and asks them to confirm it.
+  - Letters alone can't prove a name is real or suitable, so members can report a profile and San can correct the name or remove the account.
 
 Preparing the photo:
 - Resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field, and keep it to 1 MB at most.
@@ -30,7 +34,9 @@ A `patient_info` report quarantines the object for everyone straight away and st
 
 - **Owner only:** their private log, category totals and check history. Nobody else can see an `uploading`, `checking`, `private`, `blocked` or `check_failed` tray, or its photo. A blocked tray has no photo left to retrieve.
 - **Friends:** they see shared trays only through the visible-tray rule in data-model.md. A pending request doesn't count, and nor does a past friendship.
-- **Other members:** they can only look up an exact, valid friend code, which returns the limited profile view.
+- **Becoming friends:** both people must agree. Opening an "add me" link only lets someone send a request, and the link's owner accepts or declines.
+- **San as a first friend** (from open sign-up): a new member is offered this once and can say no. San has agreed in advance, so yes takes effect straight away. The offer must say that the two will see each other's shared trays. Private logs aren't shared with San.
+- **Other members:** they can only look up an exact, valid friend code, which returns the limited profile view. The person receiving a request sees the same view of its sender.
 - **No access:** signed-out users, accounts being deleted, and any two people with a block in either direction see none of each other's content.
 - **Own records:** a blocker keeps their own block record. A reporter keeps their own report records but can't see hidden targets.
 - **Waves, Bites, markers and wardrobe:**
@@ -142,6 +148,16 @@ What happens next:
    - Retry external steps safely; they are written to run more than once.
    - Don't promise a backup expiry until the provider's settings are confirmed.
 
+## Open sign-up (later slice)
+
+Anyone with the TestFlight link can join, so members may be strangers to San and to each other. docs/spec.md lists everything that must be in place first. The privacy rules are:
+- **Before launch:** report, block and account deletion all work, including between people who only share a pending request.
+- **Notice first:** the pilot privacy notice is shown before a person enters their email.
+- **Email addresses** stay in Auth. They are used only for sign-in codes. No screen or answer reveals whether an address has an account.
+- **Abuse limits** store keyed hashes of email and network addresses, never the originals, and only for as long as the limit runs. They are never used for analytics.
+- **"Add me" links** carry a random code with no name or email in it. A member can replace theirs at any time, and the old one stops working.
+- **Removed accounts:** no list of removed people is kept, so someone could return with a new address. Changing that needs San's decision, because it affects the deletion promise.
+
 ## External processing (pilot privacy notice)
 
 The notice must describe:
@@ -149,7 +165,7 @@ The notice must describe:
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 
-What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, report data or free text.
+What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, "add me" links or their codes, report data or free text.
 - Turn off session replay and automatic payload capture.
 - A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
 - Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.

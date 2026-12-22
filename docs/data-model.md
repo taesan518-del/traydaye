@@ -3,9 +3,14 @@
 ## Open guesses
 1. Background retry schedule after an `error` or `timeout`: attempts start at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 23 h 45 min after `saved_at`, so 9 attempts at most. The hard cutoff is `check_cutoff_at` = `saved_at` + 24 hours, whatever the attempt count. The owner's "Try again" runs the next scheduled attempt early, but doesn't add attempts or move the cutoff.
 2. Signed photo URLs last at most 10 minutes for a friend's shared photo, and 60 seconds for the owner's own photo that isn't shared.
-3. A display name is the first name San enters on the member's invite. Nobody can change it in the app.
+3. A display name is the first name San enters on the member's invite. From open sign-up, the member types it when joining. Nobody can change it in the app either way.
 4. The owner is told about a purge in the app (a one-time notice and a label on the log entry), not by push notification, since the pilot has no push notifications.
 5. A reverse wave sent before the current friendship was accepted doesn't make a new wave a "wave back".
+
+## Status: invites now, open sign-up later
+San decided on 23 Dec 2026 that the pilot has open sign-up. It is a later slice, after the privacy check and before launch (docs/spec.md, "Open sign-up").
+- **What runs today:** single-use invites. `cohort_invites`, the private service tables and "Account and invite locking" describe the current code.
+- **What replaces it:** the "Open sign-up (later slice)" section. Where the two differ, that section applies once its slice is merged, and that slice updates the rest of this file.
 
 ## Invariants
 
@@ -42,12 +47,14 @@ Concurrency and updates:
 | column | type | notes |
 |---|---|---|
 | id | uuid PK | = auth.users.id |
-| display_name | text | copied from the invite at redemption; clients cannot change it |
-| friend_code | text unique | random, 8 characters; readable by its owner only |
+| display_name | text | copied from the invite at redemption (from open sign-up, typed by the member once when joining); clients cannot change it afterwards |
+| friend_code | text unique | random, 8 characters; readable by its owner only; carried by the "add me" link |
 | outfit | jsonb | map from a subset of `head`, `face`, `body` to owned outfit_items IDs in the matching slot; extra keys, nested values and unknown items are rejected |
 | deleting_at | timestamptz null | set by the deletion service |
 
 ### cohort_invites
+Current code only. Removed by the open sign-up slice.
+
 | column | type | notes |
 |---|---|---|
 | code | text PK | random single-use secret issued by San; never reissued |
@@ -77,6 +84,10 @@ Requests:
 - `lookup_friend_code` returns only `id`, `display_name` and the equipped-outfit rendering data, and only to an unblocked member.
 - A request looks the code up again and records the caller as requester.
 - Only the original addressee can accept a pending request, and neither ID can change. Blocks are checked again under the pair lock.
+- An "add me" link carries the owner's friend code. Whoever opens it is the requester, and the link's owner is the addressee, so the owner always accepts. Opening a link alone creates nothing.
+- The addressee of a pending request sees the requester's `id`, `display_name` and equipped outfit, so they can decide, report or block. The requester sees no more than the lookup already showed. Neither sees trays.
+- Declining deletes the request without telling the requester.
+- No friendship is created automatically. The one exception to a separate acceptance is the welcome offer below, where San has agreed in advance.
 
 ### blocks
 | column | type | notes |
@@ -320,6 +331,8 @@ Reserves each invite email before Auth is asked to send it, so an address gets a
 - **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once.
 
 ### Account and invite locking
+Current code only. Open sign-up keeps the three-step rule and replaces the invite rows of the table.
+
 Preview, joining, deletion, cleanup and sending a code can overlap for the same account or invite. They all follow one rule:
 1. Take one database-wide lock (`private.lock_accounts`) until the step commits, so our own steps run one at a time. Nobody waits on Auth or email while holding it.
 2. Lock the account's `auth.users` row. Supabase Auth can't take the first lock, but it locks this row whenever it verifies, signs in or removes a user.
@@ -343,7 +356,40 @@ What happens in each overlap:
 | San revoking an invite, any of these | the invite is refused | a joined member's invite can't be revoked this way |
 
 - Cleanup removes people who haven't joined an hour after their last sign-up step: created, sent a code or signed in. It never removes a joined account unless its owner asked for deletion and that stalled for an hour.
-- One lock for everyone suits a pilot of 20 to 40 people. Split it per account before a much larger release.
+- One lock for everyone was chosen for 20 to 40 people. The pilot can now reach 100, so the open sign-up slice must measure waits at that size, and split the lock per account if they are noticeable.
+
+## Open sign-up (later slice)
+Not built yet. This is the contract for that slice.
+
+**Joining**
+- One email step serves new and returning members. Only our Edge Function creates accounts, and Supabase Auth's public sign-up stays off.
+- An account starts unverified. Entering the emailed code verifies it. No session can reach pilot data until the join finishes.
+- The join takes the account lock, checks again that the account is live, verified and not a member, that sign-up is on and that there are fewer than 100 profiles. Then, in one transaction, it creates the profile with the typed name, the starter items, the founding sunglasses and the `sign_up` event.
+- `display_name` is 1 to 30 letters, checked by the database. It is written once. San can correct it by hand.
+- When sign-up is full or switched off, no new account is created and no name is stored. Existing members can still sign in.
+- The email step answers the same way for every address. It must not reveal whether an account exists, including when sign-up is full.
+
+**Welcome offer**
+- San's account ID is a server-side setting. The app never sends it.
+- `profiles` gains `welcome_answered_at` (timestamptz null), set once by `answer_welcome(accept)`, whichever answer is given. A second call changes nothing.
+- The offer shows San's `display_name` and equipped outfit only.
+- Yes creates one `accepted` friendship under the pair lock, with the new member as requester and San as addressee. It is refused if either account isn't live or a block exists. No other operation can create an accepted friendship directly.
+- No creates no friendship or request, and San isn't told.
+
+**Replacing an "add me" link:** `reset_friend_code()` gives the caller a new random code. The old one stops working at once. Existing friendships and pending requests are unchanged.
+
+**Tables**
+
+| Table | In the open sign-up slice |
+|---|---|
+| cohort_invites, invite_failures, issued_invite_codes, pending_signups | Removed by a new migration, once nothing uses them. Existing members keep their accounts |
+| code_sends | Kept, and extended to limit code emails per address, per network address and in total. Its plain SHA-256 hash becomes a keyed hash, because the rows are kept longer |
+| account_deletions | Kept as it is |
+| sign-up settings | New, service-only: sign-up on or off, the member limit and San's account ID |
+
+Any new limit counter stores keyed hashes only, never an email or raw IP address, and is deleted once its time window ends. New tables follow every rule in this file: RLS, an access matrix row and pgTAP tests.
+
+**Tests it needs:** two people joining for the last place, joining while sign-up is switched off, each email limit, the same answer for known and unknown addresses, creating an account directly through Auth (refused), a second welcome answer, a welcome yes across a block, an old link after a reset, and report, block and deletion with a pending request open.
 
 ## Access matrix
 
@@ -352,7 +398,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | Table | SELECT | INSERT | UPDATE | DELETE |
 |---|---|---|---|---|
 | analytics_delivery | Sender service; `privacy-check` and `set_bite` read the tray's `log` row internally (see Privileged operations) | Action services and `track` | Sender marks delivery once | Service after collection; account cascade |
-| profiles | Self in full; friends get name, id and equipped outfit; the exact code lookup above; lifecycle service checks live status | Via redemption | Self `outfit` only; service sets `deleting_at` | Account cascade only |
+| profiles | Self in full; friends, and the addressee of a pending request, get name, id and equipped outfit; the exact code lookup above; lifecycle service checks live status | Via redemption | Self `outfit` only; service sets `deleting_at` | Account cascade only |
 | cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
@@ -362,7 +408,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
 | wave_cooldowns | Wave operation only | Wave operation | Wave operation | Account cascade only |
 | hall_seen | Self as viewer, on a friend's visible tray | Same as SELECT | None | None |
-| reports | Reporter; San for moderation; deletion service for the tally | Via self, on a visible other profile or a friend's visible tray | San changes status only | Account cascade only |
+| reports | Reporter; San for moderation; deletion service for the tally | Via self, on a visible other profile (including the sender of a pending request) or a friend's visible tray | San changes status only | Account cascade only |
 | report_reasons | San and deletion service | Deletion service | Deletion service increments total | None |
 | outfit_items | Self-owned items; grant service; San | San seeds the catalog | None | None |
 | user_outfit_items | Self; scoped grant and rendering operations | Redemption or award trigger | None | Account cascade only |

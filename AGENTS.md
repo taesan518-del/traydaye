@@ -1,9 +1,11 @@
 # TrayDaye: agent instructions
 
 ## What this is
-TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (18 Jan to 15 Feb 2027) with 20 to 40 users. A user photographs their tray set-up before the patient arrives, keeps it as a private log or shares it with friends, and sees friends' avatars holding their latest shared tray in a hall.
+TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (18 Jan to 15 Feb 2027) with up to 100 users. Anyone with the TestFlight link can join. A user photographs their tray set-up before the patient arrives, keeps it as a private log or shares it with friends, and sees friends' avatars holding their latest shared tray in a hall.
 
 docs/spec.md is the source of truth for scope. If a task asks for something not in it, stop and ask San.
+
+**Joining is changing.** San decided on 23 Dec 2026 that the pilot has open sign-up. It is its own later slice, after the privacy check and before launch. Until that slice is merged, the code still uses single-use invites, and other slices must leave that in place. See "Open sign-up" in docs/spec.md.
 
 ## Stack
 - Expo, current stable SDK as pinned in package.json (do not upgrade), TypeScript strict, Expo Router.
@@ -29,7 +31,9 @@ A task is not done until all of these pass.
 7. No field anywhere stores patient information.
 8. Database changes only through new migration files. Never edit an applied migration.
 9. No new library without a reason written in the review request.
-10. Do not build: public sign-up, search, Explore, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
+10. Do not build: user search, Explore, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
+11. Open sign-up is built only in its own slice, and is never switched on before every item under "What open sign-up needs to stay safe" in docs/spec.md is done. Only our server creates accounts: Supabase Auth's own public sign-up stays off.
+12. Nobody becomes friends without both people agreeing. The one advance yes is San's, for the welcome offer.
 
 ## Working agreement
 - One slice per branch, slice/NN-short-name, in small commits.
