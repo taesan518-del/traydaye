@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { forgetPhotos } from '@/features/log/TrayPhoto';
 import { supabase } from '@/lib/supabase';
 
 import { fetchAccountState } from './api';
@@ -64,8 +65,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       setSessionLoaded(true);
-      // However the session ended (sign-out, deletion, expiry), forget the invite and email.
-      if (!next) setPendingInvite(null);
+      // However the session ended (sign-out, deletion, expiry), forget the invite, email and photos.
+      if (!next) {
+        setPendingInvite(null);
+        forgetPhotos();
+      }
     });
     return () => {
       active = false;

@@ -1,0 +1,70 @@
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { AppState } from 'react-native';
+
+import { fetchPhotoLinks, type PhotoLink } from './api';
+
+const RENEW_BEFORE_MS = 15_000;
+const RETRY_MS = 5_000;
+
+type Links = Record<string, PhotoLink>;
+
+function live(links: Links, now: number): Links {
+  return Object.fromEntries(Object.entries(links).filter(([, link]) => link.expiresAt > now));
+}
+
+/**
+ * Links for the photos on the screen in front. They are renewed shortly before they expire. If
+ * that fails, each photo gives way to a placeholder when its link runs out (privacy-rules.md,
+ * Display expiry). Pass a comma-separated list so that an unchanged list doesn't reload.
+ */
+export function usePhotoLinks(ids: string): Links {
+  const [links, setLinks] = useState<Links>({});
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!ids) return;
+      let active = true;
+      let renew: ReturnType<typeof setTimeout> | undefined;
+      let expire: ReturnType<typeof setTimeout> | undefined;
+
+      async function load() {
+        clearTimeout(renew);
+        let wait = RETRY_MS;
+        try {
+          const next = await fetchPhotoLinks(ids.split(','));
+          if (!active) return;
+          setLinks(next);
+          const ends = Object.values(next).map((link) => link.expiresAt);
+          if (ends.length === 0) return;
+          const first = Math.min(...ends) - Date.now();
+          wait = Math.max(first - RENEW_BEFORE_MS, RETRY_MS);
+          clearTimeout(expire);
+          expire = setTimeout(() => setLinks((shown) => live(shown, Date.now())), Math.max(first, 0));
+        } catch {
+          if (!active) return;
+          setLinks((shown) => live(shown, Date.now()));
+        }
+        clearTimeout(renew);
+        renew = setTimeout(() => void load(), wait);
+      }
+
+      void load();
+      // Timers stop in the background, so drop what expired there before asking again.
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state !== 'active') return;
+        setLinks((shown) => live(shown, Date.now()));
+        void load();
+      });
+      return () => {
+        active = false;
+        clearTimeout(renew);
+        clearTimeout(expire);
+        subscription.remove();
+        setLinks({});
+      };
+    }, [ids]),
+  );
+
+  return links;
+}

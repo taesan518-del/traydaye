@@ -1,6 +1,7 @@
 // Live test of saving, viewing and deleting trays against the LOCAL stack: real functions, real
 // Storage, including Storage being down. Makes two members and deletes them at the end.
 // Run from the repo root, on macOS: node e2e/api/trays.mjs
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

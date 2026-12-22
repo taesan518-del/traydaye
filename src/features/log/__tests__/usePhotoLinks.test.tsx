@@ -1,0 +1,53 @@
+import { act, render, screen } from '@testing-library/react-native';
+import { useEffect } from 'react';
+import { Text } from 'react-native';
+
+import { fetchPhotoLinks } from '../api';
+import { usePhotoLinks } from '../usePhotoLinks';
+
+jest.mock('../api', () => ({ fetchPhotoLinks: jest.fn() }));
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void) => jest.requireActual<{ useEffect: typeof useEffect }>('react').useEffect(effect, [effect]),
+}));
+const fetchLinks = fetchPhotoLinks as jest.Mock;
+
+function Probe({ ids }: { ids: string }) {
+  return <Text testID="links">{Object.keys(usePhotoLinks(ids)).join(',') || 'none'}</Text>;
+}
+const shown = () => screen.getByTestId('links').props.children;
+const wait = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  fetchLinks.mockReset();
+});
+afterEach(() => jest.useRealTimers());
+
+it('renews before the link runs out', async () => {
+  fetchLinks.mockImplementation(async () => ({ a: { uri: 'u', expiresAt: Date.now() + 60_000 } }));
+  await render(<Probe ids="a" />);
+  await wait(0);
+  expect(shown()).toBe('a');
+  await wait(46_000);
+  expect(fetchLinks).toHaveBeenCalledTimes(2);
+  await wait(30_000);
+  expect(shown()).toBe('a');
+});
+
+it('takes the photo away when it cannot be renewed', async () => {
+  fetchLinks.mockResolvedValueOnce({ a: { uri: 'u', expiresAt: Date.now() + 60_000 } });
+  fetchLinks.mockRejectedValue(new Error('offline'));
+  await render(<Probe ids="a" />);
+  await wait(59_000);
+  expect(shown()).toBe('a');
+  await wait(1_000);
+  expect(shown()).toBe('none');
+});
+
+it('takes the photo away as soon as the server stops offering it', async () => {
+  fetchLinks.mockResolvedValueOnce({ a: { uri: 'u', expiresAt: Date.now() + 60_000 } });
+  fetchLinks.mockResolvedValue({});
+  await render(<Probe ids="a" />);
+  await wait(46_000);
+  expect(shown()).toBe('none');
+});

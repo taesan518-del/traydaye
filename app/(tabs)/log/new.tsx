@@ -1,0 +1,183 @@
+import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { fetchLog, saveTray } from '@/features/log/api';
+import { orderCategories, type Category } from '@/features/log/categories';
+import { dayName, monthOf, today as currentDay } from '@/features/log/dates';
+import {
+  CHOOSE_CATEGORY,
+  PHOTO_FAILED,
+  SAVE_BUSY,
+  SAVE_REFUSED,
+  SAVE_UNCONFIRMED,
+  SETUPS_ONLY,
+} from '@/features/log/messages';
+import { MonthCalendar } from '@/features/log/MonthCalendar';
+import { canUsePhotoLibrary, choosePhoto } from '@/features/log/photoLibrary';
+import { clearTemporaryPhotos, preparePhoto } from '@/features/log/preparePhoto';
+import { newSaveKey } from '@/features/log/saveKey';
+import { Body, Button, ErrorText, Heading, Screen } from '@/lib/ui';
+import { colors, radius, spacing, type } from '@/theme';
+
+/** Choose a photo, pick a category, save. The photo is held in memory until then. */
+export default function NewTrayScreen() {
+  const router = useRouter();
+  const [today] = useState(currentDay);
+  const [saveKey] = useState(newSaveKey);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [category, setCategory] = useState<Category | null>(null);
+  const [date, setDate] = useState(today);
+  const [month, setMonth] = useState(() => monthOf(today));
+  const [pickingDate, setPickingDate] = useState(false);
+  const [recent, setRecent] = useState<Category[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'photo' | 'save' | null>(null);
+  // After a save with no clear answer, only the very same tray may be sent again: it may already
+  // be in the log, and changes to it would be lost.
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const mounted = useRef(true);
+  const locked = busy !== null || unconfirmed;
+
+  useEffect(() => {
+    mounted.current = true;
+    clearTemporaryPhotos();
+    // The order of the categories is a convenience; without it they keep their usual order.
+    fetchLog(monthOf(currentDay())).then(
+      (log) => {
+        if (mounted.current) setRecent(log.recent);
+      },
+      () => undefined,
+    );
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function onChoose() {
+    setError(null);
+    setBusy('photo');
+    try {
+      const uri = await choosePhoto();
+      if (uri) setPhoto(await preparePhoto(uri));
+    } catch {
+      setError(PHOTO_FAILED);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function onSave() {
+    if (!photo) return;
+    if (!category) {
+      setError(CHOOSE_CATEGORY);
+      return;
+    }
+    setError(null);
+    setBusy('save');
+    try {
+      const result = await saveTray({ saveKey, category, date, photo });
+      if (result === 'saved') {
+        if (mounted.current) router.dismissTo('/log');
+        return;
+      }
+      setUnconfirmed(result === 'busy');
+      setError(result === 'busy' ? SAVE_BUSY : SAVE_REFUSED);
+    } catch {
+      setUnconfirmed(true);
+      setError(SAVE_UNCONFIRMED);
+    }
+    setBusy(null);
+  }
+
+  if (!canUsePhotoLibrary) return <Screen testID="new-tray-screen" underHeader>{null}</Screen>;
+
+  return (
+    <Screen testID="new-tray-screen" underHeader>
+      <Body>{SETUPS_ONLY}</Body>
+      {photo ? (
+        <Image
+          source={{ uri: `data:image/jpeg;base64,${photo}` }}
+          cachePolicy="none"
+          style={styles.preview}
+          accessibilityLabel="Your chosen photo"
+          accessible
+          testID="photo-preview"
+        />
+      ) : null}
+      <Button
+        title={photo ? 'Choose a different photo' : 'Choose a photo'}
+        kind={photo ? 'secondary' : 'primary'}
+        testID="choose-photo"
+        busy={busy === 'photo'}
+        disabled={locked}
+        onPress={() => void onChoose()}
+      />
+
+      <Heading>Category</Heading>
+      <View style={styles.categories}>
+        {orderCategories(recent).map(({ id, name }) => (
+          <Pressable
+            key={id}
+            testID={`choose-${id}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: id === category, disabled: locked }}
+            disabled={locked}
+            onPress={() => {
+              setCategory(id);
+              setError(null);
+            }}
+            style={[styles.category, id === category && styles.chosen]}
+          >
+            <Text style={[type.body, id === category && styles.chosenText]}>{name}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      <Heading>Date</Heading>
+      <Button
+        title={date === today ? `Today, ${dayName(date)}` : dayName(date)}
+        kind="secondary"
+        testID="change-date"
+        disabled={locked}
+        onPress={() => setPickingDate((open) => !open)}
+      />
+      {pickingDate && !locked ? (
+        <MonthCalendar
+          month={month}
+          today={today}
+          selected={date}
+          onMonth={setMonth}
+          onDay={(day) => {
+            setDate(day);
+            setPickingDate(false);
+          }}
+        />
+      ) : null}
+
+      <ErrorText testID="save-error">{error}</ErrorText>
+      <Button
+        title={unconfirmed ? 'Save again' : 'Save'}
+        testID="save-tray"
+        busy={busy === 'save'}
+        disabled={!photo || busy !== null}
+        onPress={() => void onSave()}
+      />
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  preview: { aspectRatio: 1, borderRadius: radius },
+  categories: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  category: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius,
+    backgroundColor: colors.surface,
+  },
+  chosen: { backgroundColor: colors.primary },
+  chosenText: { color: colors.onPrimary },
+});
