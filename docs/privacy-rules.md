@@ -9,7 +9,9 @@
 Before capture:
 - The camera screen shows "Set-ups only, before the patient comes in". Camera only.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
-- Display names are first names San enters on the invite. Members can't edit them. Use only the fixed fields in data-model.md.
+- Use only the fixed fields in data-model.md.
+- **Names now:** display names are first names San enters on the invite. Members can't edit them.
+- **Names from the open sign-up slice:** members enter their own full name and choose a username when joining. They can't change them in the app. These are the only text fields members fill in that others can see. A name or username that includes patient information breaks rule 7, and members can report it.
 
 Preparing the photo:
 - Resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field, and keep it to 1 MB at most.
@@ -30,7 +32,9 @@ A `patient_info` report quarantines the object for everyone straight away and st
 
 - **Owner only:** their private log, category totals and check history. Nobody else can see an `uploading`, `checking`, `private`, `blocked` or `check_failed` tray, or its photo. A blocked tray has no photo left to retrieve.
 - **Friends:** they see shared trays only through the visible-tray rule in data-model.md. A pending request doesn't count, and nor does a past friendship.
-- **Other members:** they can only look up an exact, valid friend code, which returns the limited profile view.
+- **Other members** (from the friends slice): any signed-in member can search for any other by first name, last name, full name or username. They see the name, username and avatar, and nothing else. The person receiving a friend request sees the same about its sender.
+- **San:** can see member names and usernames in the Supabase dashboard.
+- **No extra privacy settings:** members can't hide from search, except by blocking someone.
 - **No access:** signed-out users, accounts being deleted, and any two people with a block in either direction see none of each other's content.
 - **Own records:** a blocker keeps their own block record. A reporter keeps their own report records but can't see hidden targets.
 - **Waves, Bites, markers and wardrobe:**
@@ -38,7 +42,7 @@ A `patient_info` report quarantines the object for everyone straight away and st
   - Only the biter and the tray owner see a Bite row, and other eligible viewers see filtered counts.
   - Hall markers belong to the viewer.
   - Awards and wardrobe are private, except the outfit currently worn.
-- **Blocking:** a block in either direction removes the friendship and the pair's interactions in one transaction. Pending requests are rejected and later lookups fail. After unblocking, the two need a new request and acceptance.
+- **Blocking:** a block in either direction removes the friendship and the pair's interactions in one transaction. Pending requests are removed, and neither person can find the other in search or send a request. After unblocking, the two need a new request and acceptance.
 
 ## Upload and privacy check
 
@@ -145,11 +149,12 @@ What happens next:
 ## External processing (pilot privacy notice)
 
 The notice must describe:
+- That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.
 - Database and photo storage hosted in Sydney.
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 
-What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, report data or free text.
+What never goes to PostHog or Sentry: images, paths, labels, model findings, names, usernames, search text, email addresses, invite codes, report data or free text.
 - Turn off session replay and automatic payload capture.
 - A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
 - Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.

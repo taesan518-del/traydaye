@@ -2,22 +2,22 @@
 
 ## Open guesses
 1. `bite` identifies the tray by its `log_id` correlation ID, not the database `tray_id`, so no database keys go to PostHog.
-2. `hall_visit` and `invite` are reported by the app to the authenticated `track` Edge Function. All seven events go through the server outbox (`analytics_delivery` in data-model.md).
+2. `hall_visit` is reported by the app to the authenticated `track` Edge Function. All six events go through the server outbox (`analytics_delivery` in data-model.md).
 
 ## Collection boundary
 
-PostHog's EU cloud receives only the seven events below. San approved `bite` in addition to the original six, and docs/spec.md lists all seven.
+PostHog's EU cloud receives only the six events below, which docs/spec.md also lists. San removed `invite` on 23 Dec 2026, because there is no friend link or code to share any more.
 
 What PostHog must not do:
 - Turn off autocapture, automatic screen and lifecycle events, session replay, surveys, person enrichment, IP capture and location enrichment.
 
 What we must never send:
-- Emails, display names, photos, URLs, paths, tray IDs, procedure categories, model reasons, prompts, durations, recipient IDs, contact details, codes, clipboard data or free text.
+- Emails, names, usernames, search text, photos, URLs, paths, tray IDs, procedure categories, model reasons, prompts, durations, recipient IDs, contact details, codes, clipboard data or free text.
 - Request bodies or headers.
 
 How sending works:
 - **Server events:** a server emitter sends them from the outbox.
-- **App events:** the app posts `hall_visit` and `invite` to `track`. It takes the actor from the session, rejects frozen or deleted accounts, and queues an outbox row. The app never calls PostHog directly. Unlisted fields and invalid values are rejected on every path.
+- **App events:** the app posts `hall_visit` to `track`. It takes the actor from the session, rejects frozen or deleted accounts, and queues an outbox row. The app never calls PostHog directly. Unlisted fields and invalid values are rejected on every path.
 - **Local queue:** the app may hold unsent app events while offline, but clears them on sign-out and deletion. A replay after deletion is rejected by `track`.
 - **Account deletion:** pending sends are cancelled, and the person and their events are removed from PostHog. It is the only thing that removes events.
 - **Tray deletion:** events are unchanged, whether delivered or not (see data-model.md, analytics_delivery).
@@ -34,7 +34,7 @@ How sending works:
 | pilot_day | Integer 1 to 29: the Sydney calendar date of `timestamp`, minus 18 January 2027, plus one; 1 for a `sign_up` from before the pilot |
 
 App version and platform:
-- They are checked at redemption, at save and on each server action.
+- They are checked at joining, at save and on each server action.
 - Every `share` result, including one that finishes in the background, uses the details from the original save.
 
 Correlation ID:
@@ -57,19 +57,15 @@ The extra fields below are the complete list for each event. Each committed even
 
 | Event | Trigger and source | Additional fields |
 |---|---|---|
-| sign_up | Redemption service, after the account and starter grants are finalized; once per account | None |
+| sign_up | Joining service (invite redemption until the open sign-up slice), after the account and starter grants are finalized; once per account | None |
 | log | Save service, once, after the upload and the `saved_at` commit; either button | `log_id` UUID, `intent` enum `private` or `share` |
 | share | privacy-check, after each committed attempt on a share-intent tray, including background retries and deadline recovery | `log_id` UUID, `attempt` integer 1 to 9, `result` enum `safe`, `unsafe`, `error` or `timeout` |
 | hall_visit | App via `track`, each time the hall is opened in the foreground | `friends_shown` nonnegative integer, `new_count` integer from zero to `friends_shown` |
 | wave | Server, on a committed wave from the sender | `is_wave_back` boolean, true if a wave in the other direction happened in the previous 24 hours, within the current friendship |
 | bite | Server, when a Bite is committed or removed through `set_bite` | `log_id` UUID of the tray's log, `action` enum `added` or `removed` (`pilot_day` is a common field) |
-| invite | App via `track`, when the friend code is copied or the friend-link share sheet closes; once per attempt | `method` enum `copy_code` or `share_sheet`, `outcome` enum `completed`, `cancelled`, `failed` or `unknown` |
 
 Meaning of the fields:
-- **invite:**
-  - A successful copy counts as `completed`. For the share sheet, `completed` means a positive result, `cancelled` means the user cancelled, `failed` means the sheet reported an error, and `unknown` means the operating system can't tell.
-  - `completed` measures the sharing action, not delivery or acceptance.
-  - Cohort codes and friend requests are not tracked.
+- Searches, friend requests, acceptances and the answer to the welcome offer are not tracked.
 - **share:**
   - A `share` event records one check attempt, and only `safe` means the tray was published.
   - Checks on private logs aren't sent. Their results stay in the database.
@@ -92,7 +88,7 @@ Measures:
 - **Headline: week-4 retention.** The share of distinct actors with at least one `log` in week 1 who also have at least one `log` in week 4. The target is 50% or more.
 - **Eligible members** are the distinct `sign_up` actors as of the end of that week.
 - **Weekly logging rate** is the distinct eligible actors with at least one `log` that week, divided by eligible members.
-- **Active members** are the distinct eligible actors with a `log`, `hall_visit`, `wave`, `bite` or `invite` that week.
+- **Active members** are the distinct eligible actors with a `log`, `hall_visit`, `wave` or `bite` that week.
   - This measures recorded participation.
   - It leaves out sign-up alone, background checks, and app opens with no tracked action.
 - **Counting logs.** Logs are counted only from `log` events whose timestamp falls in the week, for eligible actors. `bite` and `share` events never count as logs, even though they carry a `log_id`.

@@ -1,9 +1,11 @@
 # TrayDaye: agent instructions
 
 ## What this is
-TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (18 Jan to 15 Feb 2027) with 20 to 40 users. A user photographs their tray set-up before the patient arrives, keeps it as a private log or shares it with friends, and sees friends' avatars holding their latest shared tray in a hall.
+TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (18 Jan to 15 Feb 2027) with up to 100 users. Anyone with the TestFlight link can join. A user photographs their tray set-up before the patient arrives, keeps it as a private log or shares it with friends, and sees friends' avatars holding their latest shared tray in a hall.
 
 docs/spec.md is the source of truth for scope. If a task asks for something not in it, stop and ask San.
+
+**Open sign-up replaces invites** (San, 23 Dec 2026). The order is: privacy check, then the open sign-up slice, then the friends slice (search, requests and the welcome offer), all before launch. Until the open sign-up slice is merged, the code keeps using invites, and other slices leave that in place.
 
 ## Stack
 - Expo, current stable SDK as pinned in package.json (do not upgrade), TypeScript strict, Expo Router.
@@ -29,7 +31,8 @@ A task is not done until all of these pass.
 7. No field anywhere stores patient information.
 8. Database changes only through new migration files. Never edit an applied migration.
 9. No new library without a reason written in the review request.
-10. Do not build: public sign-up, search, Explore, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
+10. Build open sign-up only in the open sign-up slice, and member search only in the friends slice, as docs/spec.md describes them. Nobody becomes friends automatically.
+11. Do not build: Explore, "add me" links, extra privacy settings, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
 
 ## Working agreement
 - One slice per branch, slice/NN-short-name, in small commits.
