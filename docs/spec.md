@@ -10,7 +10,7 @@ Question it answers: will new graduates keep logging and sharing tray set-ups wi
 - Camera with the reminder "Set-ups only, before the patient comes in"
 - Two buttons: Log (private) and Log & share
 - Privacy AI check on every photo (faces, screens, names, X-rays); nothing is shared until it passes, and failing photos are deleted
-- Private log with simple counts by procedure category
+- Private log: a month calendar of trays, total trays, total weeks logged, and simple counts by procedure category
 - Friends feed with the Bite reaction (outline molar that becomes a bitten, filled tooth)
 - Static hall: friends' avatars hold their latest shared tray, a "new" marker, real waves only
 - Hidden achievements awarded by San by hand, each unlocking one outfit item

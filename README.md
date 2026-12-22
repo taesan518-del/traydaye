@@ -33,6 +33,15 @@ The name is the member's first name (1 to 30 letters). Members can't change it i
 `supabase/seed.sql` also creates 200 local-only test invites for the Maestro flows
 (`E2ETEST222` and up, name "Tester"). `supabase db reset` restores any that have been used.
 
+## Test builds
+
+Maestro needs a Release build with the slice 02a photo library picker, which stands in for the
+camera. A build made without the variable, such as the pilot's, has no picker.
+
+```sh
+EXPO_PUBLIC_TEST_PHOTO_LIBRARY=on npx expo run:ios --configuration Release
+```
+
 ## Checks
 
 ```sh
@@ -41,5 +50,6 @@ npm run lint
 npm test
 supabase test db
 maestro test e2e/        # needs the app installed on a booted iOS Simulator; see docs/reviews/slice-01.md
+node e2e/api/trays.mjs   # optional: saving, viewing and deleting trays against the local stack, about a minute
 bash e2e/api/smoke.sh    # optional: API-level sign-up and deletion against the local stack
 ```

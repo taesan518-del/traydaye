@@ -8,6 +8,7 @@
 
 Before capture:
 - The camera screen shows "Set-ups only, before the patient comes in". Camera only.
+- **Slice 02a only:** development and test builds have a photo library picker in place of the camera (San, 23 Dec 2026). It is left out of every other build when the app is built, and slice 02b replaces it.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
 - Use only the fixed fields in data-model.md.
 - **Names now:** display names are first names San enters on the invite. Members can't edit them.
