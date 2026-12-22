@@ -1,6 +1,6 @@
 -- Invite checks are rate-limited: 30 failed attempts per client per 15 minutes.
 begin;
-select plan(16);
+select plan(44);
 
 -- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
 -- Everything here is rolled back at the end.
@@ -37,11 +37,11 @@ select is(public.check_invite('client-a', 'abcde-23456'),
   '{"status":"valid","display_name":"Sam"}'::jsonb, 'a valid code passes and returns its name');
 
 -- 29 unknown codes are refused normally, the 30th too, and then the limit is reached.
-select is(
-  (select count(*)::int
-   from generate_series(1, 29) as g(n)
-   where public.check_invite('client-a', 'ZZZZZ' || lpad(n::text, 5, '9')) ->> 'status' = 'invalid_invite'),
-  29, 'failures 1 to 29 are refused as invalid, not limited');
+-- One assertion per guess, in order.
+select is(public.check_invite('client-a', 'ZZZZZ' || lpad(n::text, 5, '9')) ->> 'status', 'invalid_invite',
+          format('failure %s is refused as invalid, not limited', n))
+from generate_series(1, 29) as g(n)
+order by n;
 select is(public.check_invite('client-a', 'ZZZZZ88888') ->> 'status', 'invalid_invite',
   'failure 30 is still refused as invalid, not limited');
 select is(public.check_invite('client-a', 'ABCDE23456'),
