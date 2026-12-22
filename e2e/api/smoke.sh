@@ -106,6 +106,13 @@ expect "entering the code confirms the email" '1' \
   "$(sql "select count(*) from auth.users where email = '$EMAIL' and email_confirmed_at is not null")"
 expect "start for a confirmed email leaves the normal sign-in code to the app" '"email":"client"' \
   "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE" "$EMAIL")"
+CODE4=$(sql "select private.issue_invite('Mo', now() + interval '1 hour')")
+TYPO="typo$(date +%s)$RANDOM@example.test"
+post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE4" "$TYPO" >/dev/null
+expect "a typo corrected to a verified address uses the normal sign-in code" '"email":"client"' \
+  "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE4" "$EMAIL")"
+expect "and leaves no unverified account for the typo" '0' "$(sql "select count(*) from auth.users where email = '$TYPO'")"
+sql "delete from public.cohort_invites where code = '$CODE4'" >/dev/null
 expect "and Auth sends it" '{}' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
 
@@ -160,6 +167,35 @@ expect "switching email counts as one failed attempt" '1' "$(sql "select count(*
 sleep 1
 TOKEN_B=$(post /auth/v1/verify "$KEY" '{"email":"%s","token":"%s","type":"email"}' "$EMAIL_B" "$(latest_otp "$EMAIL_B")" \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+
+# Overlapping starts through the real function and Auth (Codex re-review, finding 4) ---------
+OUT=$(mktemp -d)
+overlap() { # CODE EMAIL...: starts all of them at the same moment and waits
+  local code=$1 email n=0
+  shift
+  for email in "$@"; do
+    n=$((n + 1))
+    post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$code" "$email" > "$OUT/$n" &
+  done
+  wait
+}
+CODE5=$(sql "select private.issue_invite('Bo', now() + interval '1 hour')")
+SAME="same$(date +%s)$RANDOM@example.test"
+overlap "$CODE5" "$SAME" "$SAME" "$SAME" "$SAME"
+sleep 1
+expect "four overlapping starts for one address send one email" '1' "$(email_count "$SAME")"
+expect "only one of them reports sending it" '1' "$(cat "$OUT"/* | grep -o '"email":"sent"' | wc -l | tr -d ' ')"
+expect "and there is one unverified account" '1' "$(sql "select count(*) from auth.users where email = '$SAME'")"
+CODE6=$(sql "select private.issue_invite('Cy', now() + interval '1 hour')")
+S="$(date +%s)$RANDOM"
+overlap "$CODE6" "p$S@example.test" "q$S@example.test" "r$S@example.test"
+expect "three overlapping addresses on one invite leave one unverified account" '1' \
+  "$(sql "select count(*) from auth.users where email like '_$S@example.test'")"
+expect "and it is the one pending on the invite" '1' \
+  "$(sql "select count(*) from private.pending_signups s join auth.users u on private.email_hash(u.email) = s.email_hash where s.code = '$CODE6'")"
+sql "delete from auth.users where email like '%$S@example.test' or email = '$SAME'" >/dev/null
+sql "delete from public.cohort_invites where code in ('$CODE5', '$CODE6')" >/dev/null
+rm -rf "$OUT"
 
 # A deletion whose Auth removal failed after the freeze (Codex findings 2 and 3) -------------
 sql "select public.begin_account_deletion(id) from auth.users where email = '$EMAIL_B'" >/dev/null

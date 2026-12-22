@@ -70,6 +70,12 @@ describe('startSignUp (Codex finding 4)', () => {
     expect(mockSignInWithOtp).not.toHaveBeenCalled();
   });
 
+  it('asks to wait when an address was switched back to within the minute', async () => {
+    mockInvoke.mockResolvedValueOnce({ data: { status: 'started', email: 'wait' }, error: null });
+    await expect(startSignUp('ABCDE23456', 'back@example.test')).resolves.toBe('wait');
+    expect(mockSignInWithOtp).not.toHaveBeenCalled();
+  });
+
   it('reports used invites and the rate limit', async () => {
     mockInvoke.mockResolvedValueOnce({ data: { status: 'invalid_invite' }, error: null });
     await expect(startSignUp('ABCDE23456', 'new@example.test')).resolves.toBe('invalid');

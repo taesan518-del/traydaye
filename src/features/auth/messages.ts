@@ -11,6 +11,7 @@ export const NETWORK_MESSAGE = "Something went wrong. Check your connection and 
 export const RATE_LIMITED_MESSAGE = 'Too many tries with invite codes. Wait 15 minutes, then try again.';
 export const RECENTLY_SENT_MESSAGE =
   'We sent you a code less than a minute ago. Check your email, or try again in a minute.';
+export const WAIT_TO_RESEND_MESSAGE = 'Wait a minute before we can send that address another code.';
 export const DELETE_UNCONFIRMED_MESSAGE =
   "We couldn't confirm that your account was deleted. Try again. If it still doesn't work, sign in again and finish deleting.";
 export const ACCOUNT_DELETING_MESSAGE =

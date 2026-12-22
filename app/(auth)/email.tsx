@@ -9,6 +9,7 @@ import {
   NO_ACCOUNT_MESSAGE,
   RATE_LIMITED_MESSAGE,
   USED_INVITE_MESSAGE,
+  WAIT_TO_RESEND_MESSAGE,
 } from '@/features/auth/messages';
 import { isValidEmail, normalizeEmail } from '@/features/auth/validation';
 import { Body, Button, ErrorText, Field, Screen, Title } from '@/lib/ui';
@@ -46,6 +47,10 @@ export default function EmailScreen() {
       } else if (pendingInvite) {
         const result = await startSignUp(pendingInvite.code, email);
         // recently_sent: a code for this email went out under a minute ago; it still works.
+        if (result === 'wait') {
+          setError(WAIT_TO_RESEND_MESSAGE);
+          return;
+        }
         if (result !== 'sent' && result !== 'recently_sent') {
           setError(result === 'rate_limited' ? RATE_LIMITED_MESSAGE : USED_INVITE_MESSAGE);
           return;

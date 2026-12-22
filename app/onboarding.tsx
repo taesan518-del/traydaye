@@ -32,8 +32,8 @@ export default function OnboardingScreen() {
         if (!active) return;
         if (result.status === 'valid') {
           setPreview({ code, displayName: result.displayName });
-        } else if (result.status === 'account_deleting') {
-          // Deletion started elsewhere: reload, which moves the app to the deleting screen.
+        } else if (result.status === 'account_deleting' || result.status === 'already_member') {
+          // Deleted or joined elsewhere: reload, which moves the app to the right screen.
           setPendingInvite(null);
           void refreshProfile();
         } else {

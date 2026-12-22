@@ -9,6 +9,7 @@ import {
   RATE_LIMITED_MESSAGE,
   RECENTLY_SENT_MESSAGE,
   USED_INVITE_MESSAGE,
+  WAIT_TO_RESEND_MESSAGE,
   WRONG_CODE_MESSAGE,
 } from '@/features/auth/messages';
 import { isValidOtp, normalizeOtp, OTP_LENGTH } from '@/features/auth/validation';
@@ -54,6 +55,7 @@ export default function VerifyScreen() {
         const result = await startSignUp(pendingInvite.code, address);
         if (result === 'sent') setNotice('We sent a new code.');
         else if (result === 'recently_sent') setNotice(RECENTLY_SENT_MESSAGE);
+        else if (result === 'wait') setNotice(WAIT_TO_RESEND_MESSAGE);
         else setError(result === 'rate_limited' ? RATE_LIMITED_MESSAGE : USED_INVITE_MESSAGE);
       } else if (await sendSignInCode(address)) {
         setNotice('We sent a new code.');

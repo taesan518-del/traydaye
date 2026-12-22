@@ -21,8 +21,8 @@ type RedeemStatus =
 type RedeemResponse = {
   status: RedeemStatus;
   display_name?: string;
-  /** For `start`: who sends the code, or that one was sent less than a minute ago. */
-  email?: 'sent' | 'recently_sent' | 'client';
+  /** For `start`: who sends the code, or why none is sent right now. */
+  email?: 'sent' | 'recently_sent' | 'wait' | 'client';
 };
 
 function httpStatus(error: unknown): number | null {
@@ -54,7 +54,8 @@ export async function checkInvite(code: string): Promise<InviteCheck> {
   return toInviteCheck(status, 'valid');
 }
 
-export type StartResult = 'sent' | 'recently_sent' | 'invalid' | 'rate_limited';
+/** `wait`: this address had a code under a minute ago that no longer works. */
+export type StartResult = 'sent' | 'recently_sent' | 'wait' | 'invalid' | 'rate_limited';
 
 /**
  * Signed out, new member: registers the email against a valid invite and gets a one-time code
@@ -65,7 +66,7 @@ export async function startSignUp(code: string, email: string): Promise<StartRes
   const response = await redeemInvite({ action: 'start', code, email });
   if (response.status === 'rate_limited') return 'rate_limited';
   if (response.status !== 'started') return 'invalid';
-  if (response.email === 'recently_sent') return 'recently_sent';
+  if (response.email === 'recently_sent' || response.email === 'wait') return response.email;
   if (response.email === 'client') await sendCode(email);
   return 'sent';
 }
@@ -104,13 +105,13 @@ export async function verifyCode(email: string, token: string): Promise<boolean>
 
 export type InvitePreview =
   | { status: 'valid'; displayName: string }
-  | { status: 'invalid' | 'rate_limited' | 'account_deleting' };
+  | { status: 'invalid' | 'rate_limited' | 'account_deleting' | 'already_member' };
 
 /** Signed in: the display name San set on this invite, if it can be used. */
 export async function previewInvite(code: string): Promise<InvitePreview> {
   const { status, display_name } = await redeemInvite({ action: 'preview', code });
   if (status === 'valid' && display_name) return { status: 'valid', displayName: display_name };
-  if (status === 'rate_limited' || status === 'account_deleting') return { status };
+  if (status === 'rate_limited' || status === 'account_deleting' || status === 'already_member') return { status };
   return { status: 'invalid' };
 }
 

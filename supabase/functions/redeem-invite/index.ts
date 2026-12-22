@@ -5,14 +5,16 @@ import { admin, callerFrom, clientKey, json, logFailure, readBody } from '../_sh
 // Actions:
 //   check    (signed out)  { code }          -> { status: valid | invalid_invite }
 //   start    (signed out)  { code, email }
-//            -> { status: started, email: sent | recently_sent | client } | { status: invalid_invite }
+//            -> { status: started, email: sent | recently_sent | wait | client } | { status: invalid_invite }
 //            A new email becomes an unconfirmed, invited Auth user, and Auth's invite email carries
 //            the one-time code. Entering that code is what confirms the email (Codex finding 4).
-//            Each invite holds at most one unconfirmed user, and a repeat start sends at most one
-//            email a minute. `client` means the email already has a confirmed account, so the app
+//            The invite and the email are reserved in the database before Auth is contacted, so
+//            overlapping starts send one email a minute per address, and each invite holds at most
+//            one unconfirmed user. A corrected address takes over at once. `wait` means this
+//            address had a code under a minute ago that no longer works. `client` means the email already has a confirmed account, so the app
 //            asks Auth for the normal sign-in code. Users that never join are removed after an hour.
 //   preview  (signed in)   { code }
-//            -> { status: valid, display_name } | { status: invalid_invite | account_deleting }
+//            -> { status: valid, display_name } | { status: invalid_invite | account_deleting | already_member }
 //   complete (signed in)   { code, app_version, platform }
 //            -> { status: redeemed | already_member | invalid_invite | email_unverified
 //                         | invalid_client | account_deleting }
@@ -31,9 +33,20 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Check =
   | { status: 'valid'; display_name: string }
-  | { status: 'invalid_invite' | 'rate_limited' | 'account_deleting' };
+  | { status: 'invalid_invite' | 'rate_limited' | 'account_deleting' | 'already_member' }
+  | { status: 'no_account' | 'email_unverified' };
 
-type Prepared = { status: 'ok'; send: 'invite' | 'client' | 'none' } | { status: 'invalid_invite' };
+type Prepared =
+  | { status: 'ok'; send: 'invite'; send_id: string }
+  | { status: 'ok'; send: 'client' | 'none' | 'wait' }
+  | { status: 'invalid_invite' | 'rate_limited' };
+
+type Bound = { status: 'ok' | 'superseded' | 'invalid_invite' };
+
+/** Auth answered that it failed. After a timeout or lost connection the email may still have gone. */
+function definitelyNotSent(status: number | undefined): boolean {
+  return status !== undefined && status >= 400 && ![408, 502, 503, 504].includes(status);
+}
 
 async function checkInvite(key: string, code: string): Promise<Check> {
   const { data, error } = await admin.rpc('check_invite', { p_client_key: key, p_code: code });
@@ -79,9 +92,11 @@ Deno.serve(async (req) => {
         });
         if (prepareError) throw prepareError;
         const plan = prepared as Prepared;
+        if (plan.status === 'rate_limited') return rateLimited();
         if (plan.status !== 'ok') return json(200, { status: 'invalid_invite' });
         if (plan.send === 'client') return json(200, { status: 'started', email: 'client' });
         if (plan.send === 'none') return json(200, { status: 'started', email: 'recently_sent' });
+        if (plan.send === 'wait') return json(200, { status: 'started', email: 'wait' });
 
         // The user stays unconfirmed until they enter the code from this email.
         const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
@@ -91,15 +106,22 @@ Deno.serve(async (req) => {
         }
         if (inviteError || !invited.user) {
           logFailure('invite_user', inviteError);
+          // Otherwise the reservation runs out by itself after a minute.
+          if (definitelyNotSent(inviteError?.status)) {
+            const { error } = await admin.rpc('release_signup_send', { p_send_id: plan.send_id });
+            if (error) logFailure('release_send', error);
+          }
           return json(500, { error: 'server_error' });
         }
         const { data: bound, error: bindError } = await admin.rpc('bind_signup', {
-          p_client_key: key,
           p_code: code,
           p_user_id: invited.user.id,
         });
         if (bindError) throw bindError;
-        if ((bound as { status: string }).status !== 'ok') return json(200, { status: 'invalid_invite' });
+        const { status } = bound as Bound;
+        if (status === 'invalid_invite') return json(200, { status });
+        // Another address took the invite over while this email was being sent.
+        if (status === 'superseded') return json(200, { status: 'started', email: 'wait' });
         return json(200, { status: 'started', email: 'sent' });
       }
 
@@ -114,6 +136,10 @@ Deno.serve(async (req) => {
         if (error) throw error;
         const check = data as Check;
         if (check.status === 'rate_limited') return rateLimited();
+        // Removed since Auth checked the token.
+        if (check.status === 'no_account' || check.status === 'email_unverified') {
+          return json(401, { error: 'unauthorized' });
+        }
         return json(200, check);
       }
 
