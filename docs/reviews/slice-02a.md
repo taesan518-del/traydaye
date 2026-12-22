@@ -211,3 +211,168 @@ All four must-fix findings were right, and all are fixed.
 8. **"Deleted" said too early · fixed.** It says "being deleted" until the server confirms.
 
 **5, 6 and 9 wait for San:** Questions 10, 9 and 3.
+
+## Codex review 2 · 23 Dec 2026 · full reply, word for word
+
+<!-- codex-2 start -->
+I found **one remaining must-fix issue**. The first review’s account-deletion race is substantially reduced, but deletion can still be confirmed before a late upload arrives.
+
+I found no direct path for another member to read a private tray or obtain its photo link, and no weakened existing test.
+
+## Must fix
+
+### 1. Account deletion still relies on an unproven upload timeout
+
+**High confidence in the code path. Medium confidence in occurrence. Code review only.**
+
+- `supabase/migrations/20261223000300_review_photo_cleanup.sql:13–30, 184–190, 209–212`
+- `supabase/functions/_shared/photos.ts:31–53`
+- `supabase/functions/delete-account/index.ts:52–68, 102–119`
+- `e2e/api/trays.mjs:174–188`
+
+The new implementation remembers an uncertain upload for ten minutes. After that, it assumes the upload cannot arrive.
+
+Aborting the caller's HTTP request after 30 seconds does not establish that Storage stopped processing it. If Storage completes after the ten-minute window, account deletion can already have returned success.
+
+The scheduled sweep should eventually remove the orphan. That materially improves the original implementation, but still violates the deletion requirement in `docs/privacy-rules.md:135–140` to finish outstanding work and never report completion early.
+
+The new API test advances the reservation's age by eleven minutes and checks that deletion would stop waiting. It does not establish that Storage cannot subsequently complete the write.
+
+**Change:** Establish a guaranteed upper bound on outstanding Storage writes, or introduce a mechanism that prevents late writes from committing after deletion. Preserve the outstanding record until that guarantee applies. Cover both interactive deletion and scheduled account cleanup. Add an integration test in which Storage completes after the chosen window.
+
+## Can wait
+
+### 2. A crashed save can still be mistaken for a deleted tray
+
+**High confidence · Code review**
+
+- `supabase/migrations/20261223000200_trays.sql:338–343`
+- `supabase/migrations/20261223000300_review_photo_cleanup.sql:102–119, 166–169`
+- `src/features/log/api.ts:70–72`
+- `app/(tabs)/log/new.tsx:86–89`
+
+The new `abandon_tray` correctly releases the save key. However, if the Edge Function dies before calling it, the scheduled sweep marks the stale upload `deleting` without releasing its key.
+
+A retry after the sweep, but before the hidden row is removed, receives `deleted`. The app treats that as a permanent refusal and generates another key.
+
+The member can save again, so I would not block this slice over it.
+
+**Change:** Release the original save key when the sweep retires an unsaved reservation, just as `abandon_tray` does. Add a pgTAP case covering a six-minute-old reservation, a sweep and an immediate retry.
+
+### 3. The app can offer to resave a tray that was deliberately deleted
+
+**High confidence · Code review**
+
+- `src/features/log/api.ts:66–72`
+- `app/(tabs)/log/new.tsx:81–89, 163–169`
+- `src/features/log/messages.ts:8`
+
+The server correctly rejects a replay of a deleted save. However, the app converts `deleted` to `refused`, retains the photo and generates a fresh save key.
+
+If the original response was lost and the tray was deleted elsewhere, the member is told it was never saved and encouraged to try again. Another deliberate tap can recreate it.
+
+The original automatic replay issue is fixed. This remaining case requires another user action.
+
+**Change:** Return `deleted` separately, explain that the tray was deleted, clear the draft and require an explicit new logging action.
+
+### 4. The scheduled-cleanup integration test can pass without the scheduled worker
+
+**High confidence · Code review**
+
+- `e2e/api/trays.mjs:166–170`
+- `supabase/functions/save-tray/index.ts:100–102`
+
+The test retries a save immediately before requesting the scheduled sweep. That save independently starts `sweepLater()`, which can finish the outstanding deletion before the scheduled worker does.
+
+The pgTAP tests establish scheduling and token handling, but this API assertion does not independently prove recovery without app activity.
+
+**Change:** Create an outstanding deletion after all request-triggered sweeps have finished. Verify it remains pending, invoke only the scheduled function, and verify both the database row and physical file disappear. Also exercise scheduled completion of a frozen account.
+
+### 5. Expired links can briefly return after a delayed response
+
+**Medium-high confidence · Code review**
+
+- `src/features/log/usePhotoLinks.ts:43–54, 65–69`
+- `src/features/log/api.ts:90–104`
+
+The new recursive expiry timer fixes the original staggered-expiry problem.
+
+However, a slow multi-batch response can contain links that have already expired. The hook installs the complete response before scheduling their removal. Foreground refreshes can also overlap earlier requests, allowing an older response to replace a newer one.
+
+**Change:** Filter responses through `live(next, Date.now())` before installing them. Use a request counter to discard superseded responses. Test a delayed first batch and overlapping foreground refreshes.
+
+### 6. The picker can still reach a pilot build
+
+**High confidence · Code review**
+
+- `src/features/log/photoLibrary.ts:9–17`
+- `src/features/log/__tests__/photoLibrary.test.ts:25–41`
+- `app/(tabs)/log/index.tsx:65–67`
+
+A release build with `EXPO_PUBLIC_TEST_PHOTO_LIBRARY=on` enables the picker. The test named “does not exist in a pilot build” establishes the behaviour with the flag absent, without establishing that a pilot build cannot receive it.
+
+I accept San's development and test exception.
+
+**Change:** Enforce a build-profile restriction and fail pilot builds carrying the flag, or remove the picker entirely in 02b. Verify the actual distribution bundle before TestFlight.
+
+### 7. The server still accepts an invalid JPEG
+
+**High confidence · Reproduced**
+
+- `supabase/functions/_shared/jpeg.ts:52–66, 77–85`
+- `supabase/functions/save-tray/index.ts:53–54`
+
+I reran the malformed JPEG check. The same 18-byte invalid image with declared 1080 × 1080 dimensions and an empty scan still passes `isCleanPhoto`.
+
+The ordinary app preparation path re-encodes the image, so this primarily affects submissions outside that path.
+
+**Change:** Use bounded server-side image decoding to confirm the photo is drawable. Add malformed-frame, empty-scan and truncated-image tests.
+
+### 8. The required logging analytics event is still missing
+
+**High confidence · Code review**
+
+- `supabase/migrations/20261223000300_review_photo_cleanup.sql:148–151`
+- `docs/analytics-events.md:41–42, 61, 88–94`
+
+A successful save still records no `log` event. The pilot's retention calculation depends on those events.
+
+**Change:** Queue one event transactionally on the first successful save, with a separate random `log_id` and stable delivery ID. Verify replay cannot queue a duplicate.
+
+## First-review findings rechecked
+
+| Previous finding | Second review |
+|---|---|
+| 1. Late upload after account deletion | **Partially fixed.** Ten-minute assumption remains. |
+| 2. Cleanup requires app activity | **Fixed in implementation.** Independent scheduled sweep exists. Integration coverage needs improvement. |
+| 3. Replay recreates deleted tray | **Fixed server-side.** Deleted keys survive tray removal. Client handling can improve. |
+| 4. Interrupted preparation leaves originals | **Fixed for the reviewed paths.** Startup, session termination, picker failure and preparation cleanup are present. |
+| 5. Invalid JPEG accepted | Still reproducible. |
+| 6. Pilot picker restriction | Unchanged. |
+| 7. Later batches outlive expiry | Original timer defect fixed. Delayed responses remain an edge case. |
+| 8. Premature deletion message | Fixed. Pending removal and confirmed removal have separate messages. |
+| 9. Missing analytics event | Unchanged. |
+
+## Access, metadata and test integrity
+
+- **Owner-only access:** The tray RLS policy, private bucket, service-only operations, authenticated caller identity and signed URL filtering look correct. I found no cross-account read or deletion path.
+- **Overlapping saves:** The unique owner/save-key constraint and reservation locking handle ordinary concurrent retries. The account freeze serializes database save completion correctly.
+- **Metadata:** I ran the shared JPEG stripping function against the supplied fixture. The output retained its dimensions and removed the EXIF, camera-name and comment markers I checked. I also inspected the installed picker and manipulator implementations against the cleanup paths.
+- **Test integrity:** I found no existing assertion removed or weakened in `main...HEAD`. The mistyped-email Maestro change retains the final address assertion and adds an erasure check. The smoke script adds coverage.
+- **Approved scope:** I accepted the ten categories, private-only logging, development/test picker and unchanged invite-switching bug.
+
+## Verification performed
+
+| Check | Result |
+|---|---|
+| `git diff main...HEAD` and relevant source inspection | Reviewed |
+| `git diff --check main...HEAD` | Passed |
+| JPEG fixture metadata stripping | Passed for inspected markers |
+| Invalid JPEG acceptance | Reproduced |
+| Typecheck, lint, Jest, pgTAP, Maestro and API scripts | Your reported passing results, not independently rerun |
+| Live Storage timeout and account-deletion race | Not reproduced independently |
+
+I kept the workspace read-only and made no changes.
+
+Verdict: must fix 1
+<!-- codex-2 end -->
