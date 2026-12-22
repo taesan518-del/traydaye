@@ -36,11 +36,24 @@ name: A mistyped email can be corrected
     visible:
       id: email-continue
     timeout: 10000
-# Tap the right-hand end: erasing only removes what is before the cursor.
+# Erasing only removes what is before the cursor, and iOS can put the cursor in the middle of the
+# address. So tap the right-hand end, erase, and repeat until nothing of the typo is left.
+- repeat:
+    times: 5
+    while:
+      visible:
+        id: email-input
+        text: ".*(typo|@).*"
+    commands:
+      - tapOn:
+          id: email-input
+          point: 95%,50%
+      - eraseText: 60
+- assertNotVisible:
+    id: email-input
+    text: ".*(typo|@).*"
 - tapOn:
     id: email-input
-    point: 95%,50%
-- eraseText: 60
 - inputText: ${output.email}
 - assertVisible:
     id: email-input

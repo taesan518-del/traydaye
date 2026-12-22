@@ -34,6 +34,11 @@ San's decision, 23 Dec 2026.
 
 There is no invite code. Returning members use the first two steps only. The app doesn't check that a member is a dentist.
 
+### Sharing slice
+San's decision, 23 Dec 2026.
+- Each member can share at most 2 trays a day.
+- Private logs are unlimited.
+
 ### Friends slice
 - **Search:** members find each other by first name, last name, full name or username. The start of a name is enough, so "Min" finds Mina. Results show name, username and avatar.
 - **Requests:** a search result has a button to send a friend request. The other person must accept before the two are friends. Nobody becomes friends automatically.
