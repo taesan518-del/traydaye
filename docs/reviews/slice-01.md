@@ -19,7 +19,7 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - plain UI components
 - Sentry is off unless `EXPO_PUBLIC_SENTRY_DSN` is set. No PostHog SDK is in the app (analytics-events.md: the app never calls PostHog).
 
-**Database** (four new migrations, `supabase/migrations/20261222000*`):
+**Database** (five new migrations, `supabase/migrations/20261222000*`):
 - `cohort_invites`:
   - Code format: 10 symbols from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, shown as `ABCDE-23456`.
   - Single-use, with `used_by` unique and cascading with the account.
@@ -33,8 +33,8 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - `preview_invite`
   - `redeem_invite`: locks the invite, then creates the profile and the `sign_up` row in one transaction
   - `begin_account_deletion`: freezes the account and cancels pending events
-- **Invite rate limit** (`20261222000400`):
-  - `check_invite` allows 5 failed guesses per client per 15 minutes. A failed guess is a code that was never issued. Used and expired codes are refused the same way but don't count.
+- **Invite rate limit** (`20261222000400`, limit raised by `20261222000500`):
+  - `check_invite` allows 30 failed guesses per client per 15 minutes. A failed guess is a code that was never issued. Used and expired codes are refused the same way but don't count.
   - While a client is limited, every code is refused, valid or not, and no name is returned.
   - The client key is an HMAC of the caller's IP address. The key is `INVITE_RATE_LIMIT_SECRET` if set, otherwise the service key.
   - Failures live in `private.invite_failures` (RLS on, no grants), and pg_cron purges them after 15 minutes.
@@ -59,9 +59,10 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
 3. `sign_up` is queued in the server outbox only, with no sender until a later slice.
 4. Node 22, Java and Maestro installed locally. San installed Xcode. I also installed CocoaPods through Homebrew, because the iOS build needs it.
 5. (Second round) Rate-limit invite checks: 5 failed attempts per device or IP per 15 minutes. It's keyed on IP only, because a device ID would come from the client and could be forged.
+   (Third round) Raised to **30 per IP per 15 minutes**, because many members may join on one Wi-Fi network and share an IP. San asked for the codes to be checked first; see "Is 30 safe?" below. The change is a new migration, `20261222000500`, which replaces `check_invite`. `20261222000400` is not edited (rule 8).
 6. (Second round) Don't set up the hosted project until slice 01 passes review.
 7. (Second round) Queue `sign_up` from before the pilot and send it when the window opens, not drop it. This is written into analytics-events.md:
-   - It keeps its real `timestamp`, and its `pilot_day` is 1 (a new open guess, number 3).
+   - It keeps its real `timestamp`, and its `pilot_day` is 1. San confirmed both in the third round.
    - It isn't sent before 18 January 2027.
    - The cleanup job never removes it (pgTAP).
    - Nothing sends it yet, because there is no emitter in this slice.
@@ -105,9 +106,11 @@ Also try:
     - a used invite is deleted with its account
   - `04_account_deletion`, 14 assertions: freeze, outbox cancellation, cascades, old code refused after deletion, cleanup job and schedule, and a live member's queued `sign_up` surviving cleanup.
   - `05_invite_concurrency`, 6 assertions: **two real concurrent sessions** (via dblink) redeem the same code. The second waits on the lock and is refused, and exactly one profile is created.
-  - `06_invite_rate_limit`, 19 assertions:
+  - `06_invite_rate_limit`, 16 assertions:
     - no client access
-    - the 6th check after 5 failures is refused, even for a valid code, with no name returned
+    - failures 1 to 30 are each answered `invalid_invite`, not limited. The first 29 are checked in one assertion over a loop, which is why the count fell from 19; each of the 29 answers is still checked
+    - the next check after 30 failures is refused, even for a valid code, with no name returned
+    - with migration `20261222000500` removed (limit 5), this file fails 3 of 16, so it really tests the new limit
     - refusals while limited aren't recorded
     - other clients aren't affected
     - expired codes don't count
@@ -133,13 +136,13 @@ Also try:
     3. Run `maestro test e2e/`.
 
     The first build takes about an hour, mostly dependencies; later builds take minutes.
-- **API smoke** (`bash e2e/api/smoke.sh`, 32 checks, all passing): the whole sign-up and deletion path against the local Edge Functions and Auth. It also checks the rate limit (429, a forged `X-Forwarded-For` doesn't get round it, only hashed keys are stored). Locally every caller shares one gateway address, so the script clears the failure table before and after it runs.
+- **API smoke** (`bash e2e/api/smoke.sh`, 33 checks, all passing): the whole sign-up and deletion path against the local Edge Functions and Auth. It also checks the rate limit (the 30th failed guess is still answered, the next gets 429, a forged `X-Forwarded-For` doesn't get round it, only hashed keys are stored). Locally every caller shares one gateway address, so the script clears the failure table before and after it runs.
 
 ## Found and fixed by running Maestro
 1. **Members landed on Me instead of Hall** after joining. Expo Router opened the tab whose folder has an `index` route. Fixed with `unstable_settings = { initialRouteName: 'hall' }` in the tabs layout.
 2. **The invite and email stayed in memory after deletion.** `deleteAccount` signs out through Supabase directly, so the provider never cleared them, and the returning sign-in screen pre-filled the old email. The provider now clears them on any sign-out, and after joining. Jest covers this.
 3. **The rate-limit message never showed on a device.** A 429 showed "Something went wrong" because `instanceof Response` fails on React Native. The status is now read without it. Jest covers this.
-4. Content under translucent iOS headers was hidden (the name on Me). Screens under a header now let the scroll view handle the inset. I saw the bug in a Maestro screenshot but haven't checked the fix visually; Maestro still finds every element.
+4. Content under translucent iOS headers was hidden (the name on Me). Screens under a header now let the scroll view handle the inset. Checked on screen (third round, rebuilt Release app, iPhone 18 Pro simulator): the name on Me shows below the "Me" header, and Settings, Sign in and Check your email all start below their headers with nothing hidden.
 5. Test isolation: some pgTAP counts included accounts left by Maestro runs. Each pgTAP file now starts from empty tables inside its own rolled-back transaction. No assertion changed.
 
 ## Rules touched
@@ -169,11 +172,17 @@ Also try:
 3. **The rate limit trusts the gateway's address headers.**
    - Locally, Kong sets `x-real-ip` and appends to `x-forwarded-for`. The function uses `x-real-ip`, or failing that the last `x-forwarded-for` entry, so a client can't forge its key.
    - The headers on the hosted project must be checked before the pilot. If a proxy's own address shows up there, every member would share one limit.
-   - Even on the right IP, members on one shared network (a dental school's Wi-Fi) share a limit. Five mistyped codes in 15 minutes would hold them all up.
+   - Even on the right IP, members on one shared network (a dental school's Wi-Fi) share a limit. That is why it is now 30: it would take 30 mistyped codes in 15 minutes to hold the group up. Mistyping a real but used or expired code doesn't count.
+   - **Is 30 safe?** Checked before the change:
+     - A code is 10 symbols from 31, so 31^10 ≈ 8.2 × 10^14 codes (about 49.5 bits). `private.random_code` draws from `gen_random_bytes` (a cryptographic source), rejecting bytes ≥ 248 so every symbol is equally likely.
+     - At 30 guesses per 15 minutes, one address gets 2,880 a day. With 100 live invites (more than the pilot needs), the chance that one address finds any invite in 60 days is about 2 × 10^-8. Even 10,000 addresses together, about 2 × 10^-4.
+     - The limit is per full IP address. An attacker with an IPv6 block can rotate addresses, which makes the limit weak for them; the code's length is what protects it, and at 1,000 guesses a second for 60 days the chance is still about 6 × 10^-4. Limiting IPv6 by /64 would close this. I didn't add it, because it changes the client key and wasn't asked for.
+     - Expiry dates keep the number of live invites low: issue them close to when they're handed out.
+   - **Supabase Auth has its own per-IP limits.** The local config uses the defaults: 30 sign-in requests and 30 code checks per 5 minutes per IP. On the hosted project, the built-in email service also sends only 2 emails an hour in total. If a whole group joins at once on one Wi-Fi network, these could stop people before the invite limit does. These are hosted-project settings (Unsure 8): custom SMTP, and raised Auth limits, before onboarding day.
    - Only codes that were never issued count. That one detail differs from the response, and it lets Maestro skip used test invites without being limited.
 4. **Not done at redemption yet:** starter outfit items and the founding sunglasses. The tables come with the avatar slice, which must also give them to members who already exist. Each profile does get its friend code now.
 5. **Account deletion doesn't yet** purge Storage, tally reports or delete the PostHog person. Nothing exists to purge or tally, and nothing is sent to PostHog. The comment in `delete-account` says these must land before those slices ship.
-6. **`sign_up` before the pilot:** San decided, and it's now in analytics-events.md. Please check the guess I added there (real timestamp, `pilot_day` = 1).
+6. **`sign_up` before the pilot:** San decided, and it's now in analytics-events.md. San has confirmed the real timestamp and `pilot_day` = 1.
 7. **Returning sign-in reveals whether an email has an account.** Auth answers `otp_disabled` for unknown emails, and the app shows "no account, you need an invite". This matches acceptance 2, but it is account enumeration. It doesn't happen on the invite path.
 8. **Hosted project (deferred until this slice passes review, as San decided).** `config.jsonc` only configures the local stack. Before the phone pilot, the hosted Sydney project needs:
    - public sign-up off
@@ -185,6 +194,7 @@ Also try:
 
    - `INVITE_RATE_LIMIT_SECRET`
    - a check of the forwarding headers (Unsure 3)
+   - Auth rate limits raised for group onboarding (Unsure 3)
 
    `.env.local` currently points at the local stack.
 9. Cleanup deletes `auth.users` rows directly in SQL rather than through the Auth admin API. The cascades do the rest.
@@ -193,13 +203,13 @@ Also try:
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
 
-## Verification (22 Dec 2026, final commit before this file)
+## Verification (22 Dec 2026, third round, after the rate-limit change)
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass |
 | `npm run lint` | pass |
 | `npm test` | pass, 30 tests |
-| `supabase test db` | pass, 118 assertions |
-| `maestro test e2e/` | pass, 3 of 3 flows, twice in a row (iPhone 18 Pro simulator, iOS 27.3, Release build) |
-| `bash e2e/api/smoke.sh` | pass, 32 checks |
+| `supabase test db` | pass, 115 assertions |
+| `maestro test e2e/` | pass, 3 of 3 flows (iPhone 18 Pro simulator, iOS 27.3, Release build rebuilt from this branch) |
+| `bash e2e/api/smoke.sh` | pass, 33 checks |
 | `npx expo export --platform ios` | bundles; no service-role key in the bundle |
