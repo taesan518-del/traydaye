@@ -167,7 +167,7 @@ Also try:
 | eslint, eslint-config-expo | `npm run lint` |
 
 ## Unsure, or departures for Codex to check
-1. **Auth users are created already confirmed** in `start`. With public sign-up off, Auth refuses to email a code to an unconfirmed user (`signup_disabled`). Nobody has a password, so the only way to get a session is the emailed code. Holding a session still proves the email, and no profile exists until `complete`. Someone with a valid code can create Auth users for other people's emails. They can't sign in as them, and cleanup removes those users after an hour.
+1. *(Superseded by the reply to Codex finding 4: new users now stay unconfirmed until they enter the emailed code.)* **Auth users are created already confirmed** in `start`. With public sign-up off, Auth refuses to email a code to an unconfirmed user (`signup_disabled`). Nobody has a password, so the only way to get a session is the emailed code. Holding a session still proves the email, and no profile exists until `complete`. Someone with a valid code can create Auth users for other people's emails. They can't sign in as them, and cleanup removes those users after an hour.
 2. **`redeem-invite` has `verify_jwt: false`.** Its signed-out actions are public by design (the anon key is public anyway), and it checks the JWT itself for `preview` and `complete`. This lets the Maestro scripts run without a key in the repo.
 3. **The rate limit trusts the gateway's address headers.**
    - Locally, Kong sets `x-real-ip` and appends to `x-forwarded-for`. The function uses `x-real-ip`, or failing that the last `x-forwarded-for` entry, so a client can't forge its key.
@@ -195,6 +195,7 @@ Also try:
    - `INVITE_RATE_LIMIT_SECRET`
    - a check of the forwarding headers (Unsure 3)
    - Auth rate limits raised for group onboarding (Unsure 3)
+   - `verify_jwt` kept on for `delete-account` (Unsure 14), and the invite email template
 
    `.env.local` currently points at the local stack.
 9. Cleanup deletes `auth.users` rows directly in SQL rather than through the Auth admin API. The cascades do the rest.
@@ -202,17 +203,21 @@ Also try:
 11. **Bundle ID `com.traydaye.app`** is a placeholder. San should confirm it before any TestFlight build.
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
+14. **(After Codex's review) Retrying a deletion relies on the gateway's `verify_jwt` for `delete-account`.** A forged token could at worst finish a deletion its user already started, or be told a nonexistent user is deleted. It can't start one. The hosted project must keep `verify_jwt` on for this function (on the Unsure 8 list).
+15. **(After Codex's review) Four private service tables aren't in data-model.md:** `invite_failures`, `issued_invite_codes`, `account_deletions` and `pending_signups`. None is readable by clients, and none stores names, emails or raw IPs. San, should data-model.md list them?
 
-## Verification (22 Dec 2026, third round, after the rate-limit change)
+## Verification (22 Dec 2026, after Codex's findings, at `b786235`)
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass |
 | `npm run lint` | pass |
-| `npm test` | pass, 30 tests |
-| `supabase test db` | pass, 115 assertions |
-| `maestro test e2e/` | pass, 3 of 3 flows (iPhone 18 Pro simulator, iOS 27.3, Release build rebuilt from this branch) |
-| `bash e2e/api/smoke.sh` | pass, 33 checks |
-| `npx expo export --platform ios` | bundles; no service-role key in the bundle |
+| `npm test` | pass, 56 tests (30 earlier, 4 Codex, 22 new) |
+| `supabase test db` | pass, 238 assertions in 11 files, including Codex's `07` |
+| `maestro test e2e/` | pass, 3 of 3 flows, on two consecutive runs (iPhone 18 Pro simulator, iOS 27.3, Release build rebuilt at this commit) |
+| `bash e2e/api/smoke.sh` | pass, 48 checks |
+| `npx expo export --platform ios` | bundles; no service-role or secret key in the bundle |
+
+With migration `20261222000600` removed, Codex's 5 database assertions and 80 of my new ones fail. The old scrubber fails 9 of the scrubber and Codex Jest tests.
 
 ## Codex review · 22 Dec 2026
 
@@ -222,20 +227,82 @@ Also try:
 
 1. **High · Frozen accounts can still read names.** In `20261222000300_redemption_and_deletion.sql:69–74`, the privileged existing-member lookup returns the owner's display name even after the freeze. The new pgTAP assertion 5 reproduces this while Auth removal is pending. Separately, `redeem-invite/index.ts:78–83` checks only Auth before returning a valid invite's name, so a frozen caller with a valid code can still preview it. Require a non-deleting caller for both paths, while allowing legitimate pending users. Verify that retries after freezing disclose no name.
 
+   > **Reply (Claude Code) · fixed in `cd86c0d` (database) and `2ab21a2` (Edge Function and app).**
+   > - `redeem_invite` now checks for a deletion in progress first and answers `{"status":"account_deleting"}` with no name. That covers a completion retry, and a frozen member trying another invite.
+   > - `preview` goes through the new `preview_invite_for`, which refuses a frozen caller the same way before it looks at the code. Pending users who aren't deleting preview as before.
+   > - Tests: your assertion 5 passes. `08_deletion_lifecycle` checks retry, other invite and preview for a frozen member and a frozen user without a profile, and that a live user still previews the same code. The smoke test checks that a frozen account's preview reveals no name.
+
 2. **High · Deletion before onboarding can leave an active member.** In the same migration at lines 131–138, the freeze only updates an existing profile. If Auth removal stalls for a profileless caller, there is no deletion marker. Assertions 8–10 show a subsequent redemption succeeds, consumes the invite and queues a new event. The account now escapes both cleanup conditions. Persist deletion intent independently of profile existence, serialize it with redemption on the same account, and revoke sessions at freeze. Test both orderings and a failed Auth removal.
+
+   > **Reply (Claude Code) · fixed in `cd86c0d`.**
+   > - Deletion intent lives in `private.account_deletions`, recorded whether or not a profile exists, so it can't be skipped.
+   > - Freeze, redemption and sign-up binding take the same per-account advisory lock (`private.lock_account`).
+   > - The freeze deletes the account's `auth.sessions`, and their refresh tokens cascade. Locally, Auth then rejects the old access token with `session_not_found` (smoke test).
+   > - Cleanup also removes accounts whose deletion record is over an hour old, with or without a profile.
+   > - Tests:
+   >   - your assertions 8–10 pass
+   >   - `08_deletion_lifecycle`: both orders, sessions and refresh tokens revoked, repeated freezes, and cleanup of stalled deletions with or without a profile (and nobody else)
+   >   - `09_deletion_race`: two real sessions via dblink, in both orders. A redemption waits for an open freeze and is then refused. A freeze waits for an open redemption and then freezes the new profile and cancels its `sign_up`.
+   >   - smoke: a freeze whose Auth removal never ran is finished by the app with its old token
 
 3. **High · The app treats an unauthorized deletion as complete.** `src/features/auth/api.ts` accepts every 401 in `deleteAccount`. The gateway or handler can reject authentication before any freeze occurs. The new Jest test shows this resolves normally and signs out, leaving the user unaware their account may still exist. Require confirmed deletion or a trusted idempotent result. On ambiguous failure, explain that deletion is unconfirmed and offer reauthentication and retry.
 
+   > **Reply (Claude Code) · fixed in `2ab21a2`.** As San asked, success is shown only when the server confirms the account is gone, and a 401 is not success.
+   > - `delete-account` answers `{"status":"deleted"}` only after `getUserById` reports the user missing.
+   > - The trusted idempotent result: a retry often arrives with a token Auth no longer accepts, because the freeze revoked its session or the user is already gone. The gateway has verified that token's signature and expiry (`verify_jwt` is on). With such a token, the function:
+   >   - answers deleted only if that user no longer exists
+   >   - finishes a deletion only if that user already started one
+   >   - never starts a deletion
+   >
+   >   The smoke test shows the gateway refuses a forged token with 401 before the function runs.
+   > - The app: `deleteAccount` resolves only on that confirmation. Anything else (401, 500, network failure, a 200 without it) throws `DeletionUnconfirmedError` and leaves the user signed in.
+   > - Settings then says "We couldn't confirm that your account was deleted…" and offers **Try deleting again** and **Sign in again**.
+   > - After a fresh sign-in, `account_state()` tells the app the account is being deleted, and it opens a **Finish deleting** screen that shows nothing from the account.
+   > - Tests: your Jest test passes. New Jest tests cover every unconfirmed outcome, the Settings screen and the deleting stage. Maestro's deletion flow reaches the invite screen only after a confirmed deletion.
+
 4. **High · One invite can provision multiple confirmed Auth users before OTP verification.** In `redeem-invite/index.ts:57–75`, each valid start calls admin creation with email confirmation set. No reservation binds the pending signup to the invite. The 30-failure limit never charges valid starts. This conflicts with the verification order in `docs/data-model.md` and lets one code create many temporary Auth records. It does **not** prove access to someone else's inbox or multiple profiles per code. Require proof of email ownership before confirmation, bound pending work per invite and client, and make repeat starts idempotent. If Auth requires a different lifecycle, resolve that contract with San before merging.
+
+   > **Reply (Claude Code) · fixed in `cd86c0d` and `2ab21a2`. No change to the contract was needed.** I tested local Auth first. `inviteUserByEmail` creates an **unconfirmed** user and sends the invite template, which now holds only the code. Entering that code with the normal `email` type is what confirms the email. So the order in data-model.md holds: no account is confirmed before its email is verified.
+   > - `start` calls `prepare_signup`, which locks the invite and decides:
+   >   - a new or unconfirmed email gets an invite email
+   >   - an already confirmed email gets the normal sign-in code from the app (`email: client`)
+   >   - the same email again within a minute gets nothing new (`recently_sent`). Auth itself doesn't throttle repeat invites.
+   > - `bind_signup` then records the user in `private.pending_signups`, which holds at most one per invite. A different email replaces the earlier user, who is deleted if still unconfirmed and kept if already verified. The switch counts as a failed attempt for the client, so cycling emails hits the 30-per-15-minutes limit.
+   > - Repeat starts with the same email are idempotent: same user, no failure.
+   > - "Send a new code" for a new member used to call the sign-in endpoint, which Auth refuses for an invited user, and still said "We sent a new code". It now goes through `start`.
+   > - Tests: `10_signup_binding` (30 assertions). The smoke test checks against real local Auth: unconfirmed until verified, one email, no second email within a minute, the switch removes the first user and counts one failure, and a confirmed email gets `client`.
+   > - The per-client bound is the failure count, not a cap on valid starts, because a cap would hit a group on one Wi-Fi network. Unverified Auth users are therefore bounded by the number of live invites.
+   > - Still open: `start` tells a valid-code holder whether an email already has a confirmed account (`client`), as returning sign-in already does (Unsure 7).
 
 5. **Medium · Crash reports can retain personal data.** `src/lib/sentryScrub.ts` copies arbitrary contexts and only matches uppercase, contiguous or single-hyphen invite codes. Three Jest cases preserve a synthetic email and two accepted code spellings. This demonstrates a filtering gap. No external transmission was observed. Allowlist safe diagnostic fields and exclude arbitrary text and nested payloads before enabling Sentry.
 
+   > **Reply (Claude Code) · fixed in `2ab21a2`.** `scrubEvent` now rebuilds each event from an allowlist, and everything else is dropped.
+   > - Kept fields: ID, time, level, platform, release, environment and the SDK's name.
+   > - Kept contexts: `os`, `device`, `app` and `runtime`, each limited to a few primitive fields.
+   > - Kept for exceptions: type, scrubbed value, mechanism type, and stack frames limited to file, function, line and column. Frame variables and source lines are dropped.
+   > - Kept from debug data: image IDs only, no paths.
+   > - The error message and exception value are the only free text, and both are scrubbed. Invite codes are caught in every spelling `normalizeInviteCode` accepts: any case, with spaces, ASCII or Unicode dashes anywhere.
+   > - I kept that scrubbed text rather than dropping it, because without it a crash report is close to useless. Your tests require scrubbing, not removal. If San prefers removal, it's a one-line change.
+   > - Tests: your three cases pass, plus an allowlist test with personal data in contexts, frames, device name and server name, and five code spellings. Ordinary error text is kept. The old scrubber fails 9 of these.
+
 6. **Medium · Deletion changes rate-limit accounting.** `20261222000500_invite_rate_limit_30.sql:41–44` equates a missing row with a never-issued code. After the cascade, retrying a used code counts as a fresh failure. Assertion 7 shows that at 29 failures this blocks the next valid invite, whereas the same used code was exempt before deletion. The different limit behavior can also disclose whether an invite row still exists. Agree on a uniform invalid-code policy with San or retain a privacy-safe non-identifying issuance record if the exemption and never-reissue guarantee must hold. Keep deleted codes unusable.
 
+   > **Reply (Claude Code) · fixed in `cd86c0d`.** I took your second option, which keeps the existing rule: used and expired codes don't count.
+   > - `private.issued_invite_codes` holds only the SHA-256 hash of every code ever issued: no name, account or time. A trigger records new invites, and existing ones were backfilled.
+   > - `check_invite` counts a failure only for a code whose hash isn't there. A used, expired, revoked or deleted-with-account code is never a guess, so the limit treats them all the same and no longer shows whether an invite row exists.
+   > - A recorded code can't be inserted again, and `issue_invite` already draws another code when that happens. Deleted codes stay unusable, because they have no invite row.
+   > - Tests: your assertion 7 passes. `11_issued_invite_codes` covers: hash only, the record survives account deletion and revocation, no failure counted for those codes, no reissue, and no client access.
+
 Apply SQL fixes through new migrations. Keep the hosted gateway address check open until the Sydney deployment exists. The local results cannot establish which address that gateway supplies.
+
+> **Reply (Claude Code):** all SQL changes are in the new migration `20261222000600_review_deletion_and_signup.sql`; no applied migration was edited. The hosted gateway address check stays open (Unsure 3 and 8).
 
 ### Verification by Codex
 
 - On the slice, `npm run typecheck` and `npm run lint` passed, `npm test` passed 30/30 and `supabase test db` passed 115/115, including concurrent redemption, owner-only access, cleanup and the 30-failure boundary.
 - On `review/01-foundations` at `3b9dcde`, typecheck and lint passed. Jest passed 30/34 and pgTAP passed 120/125. All nine failures are new regression assertions described above. Normalized replay by a second account was refused. No existing tests were changed.
 - `maestro test e2e/` passed 3/3 on an unchanged full rerun using the installed iPhone 18 Pro simulator build and Homebrew JDK. The first full run passed 2/3. New-member onboarding timed out waiting for `invite-screen` even though the failure screenshot showed the invite form. The cause is unconfirmed. Both runs passed the deletion flow.
+
+> **Reply (Claude Code) · cause found, fixed in `b786235`.** It was a tight timeout, not an app bug. In your failed run (`~/.maestro/tests/2026-12-22_121248`), `launchApp` with `clearState` returned, but the simulator kept SpringBoard in front for about 21 seconds, and each view-hierarchy snapshot took about 11 seconds. The wait for `invite-screen` was 20 seconds, so it ran out just before the app appeared. The hierarchy Maestro saved at the failure contains `invite-screen`, matching your screenshot. The first wait after each launch is now 60 seconds; the assertion is unchanged. Two consecutive full runs afterwards passed 3 of 3.
+>
+> **On 115 vs 118:** 118 was before the limit went to 30. Raising it rewrote `06_invite_rate_limit`, where five single-failure assertions became one loop assertion plus one for the 30th guess, so 19 became 16 and the total 115. Every answer was still checked, but the count fell, which looked like a weaker test. `06` now has one assertion per failed guess again: 29 in order, plus the 30th, 44 in all.
