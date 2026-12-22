@@ -23,7 +23,8 @@ name: A mistyped email can be corrected
     timeout: 10000
 - tapOn:
     id: email-input
-- inputText: typo.${output.email}
+# Short enough to fit in the field, so the tap below lands after its last character.
+- inputText: ${output.email.replace('maestro', 'typo')}
 - tapOn:
     id: email-continue
 - extendedWaitUntil:
@@ -35,10 +36,15 @@ name: A mistyped email can be corrected
     visible:
       id: email-continue
     timeout: 10000
+# Tap the right-hand end: erasing only removes what is before the cursor.
 - tapOn:
     id: email-input
+    point: 95%,50%
 - eraseText: 60
 - inputText: ${output.email}
+- assertVisible:
+    id: email-input
+    text: ${output.email}
 - tapOn:
     id: email-continue
 - extendedWaitUntil:
