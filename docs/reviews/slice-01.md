@@ -191,11 +191,17 @@ Also try:
    - function JWT settings
    - pg_cron
    - deployed functions
-
    - `INVITE_RATE_LIMIT_SECRET`
    - a check of the forwarding headers (Unsure 3)
    - Auth rate limits raised for group onboarding (Unsure 3)
-   - `verify_jwt` kept on for `delete-account` (Unsure 14), and the invite email template
+   - the invite email template
+   - `verify_jwt` on for `delete-account`
+   - [ ] **Must be tested before launch (San, 22 Dec 2026): the hosted gateway checks login tokens for `delete-account`** (Unsure 14). Don't launch until all three pass on the hosted project:
+     - A forged token (wrong signature, random user ID, not expired) gets **401**. A 200 with `deleted` means the gateway check is off.
+     - A genuine but expired token gets **401**.
+     - A valid token for a test account deletes that account, and a retry with the same token answers `deleted`.
+
+     `e2e/api/smoke.sh` runs the first and third against the local stack, and refuses to run against a hosted one, so these need a separate hosted run.
 
    `.env.local` currently points at the local stack.
 9. Cleanup deletes `auth.users` rows directly in SQL rather than through the Auth admin API. The cascades do the rest.
@@ -203,8 +209,8 @@ Also try:
 11. **Bundle ID `com.traydaye.app`** is a placeholder. San should confirm it before any TestFlight build.
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
-14. **(After Codex's review) Retrying a deletion relies on the gateway's `verify_jwt` for `delete-account`.** A forged token could at worst finish a deletion its user already started, or be told a nonexistent user is deleted. It can't start one. The hosted project must keep `verify_jwt` on for this function (on the Unsure 8 list).
-15. **(After Codex's review) Four private service tables aren't in data-model.md:** `invite_failures`, `issued_invite_codes`, `account_deletions` and `pending_signups`. None is readable by clients, and none stores names, emails or raw IPs. San, should data-model.md list them?
+14. **(After Codex's review) Retrying a deletion relies on the gateway's `verify_jwt` for `delete-account`.** A forged token could at worst finish a deletion its user already started, or be told a nonexistent user is deleted. It can't start one. The hosted project must keep `verify_jwt` on for this function. Testing that is a launch requirement (Unsure 8).
+15. **(After Codex's review) Four private service tables aren't in data-model.md:** `invite_failures`, `issued_invite_codes`, `account_deletions` and `pending_signups`. None is readable by clients, and none stores names, emails or raw IPs. **Resolved:** San said yes, and data-model.md now lists them under "Private service tables" and in the access matrix.
 
 ## Verification (22 Dec 2026, after Codex's findings, at `b786235`)
 | Command | Result |
@@ -282,7 +288,7 @@ With migration `20261222000600` removed, Codex's 5 database assertions and 80 of
    > - Kept for exceptions: type, scrubbed value, mechanism type, and stack frames limited to file, function, line and column. Frame variables and source lines are dropped.
    > - Kept from debug data: image IDs only, no paths.
    > - The error message and exception value are the only free text, and both are scrubbed. Invite codes are caught in every spelling `normalizeInviteCode` accepts: any case, with spaces, ASCII or Unicode dashes anywhere.
-   > - I kept that scrubbed text rather than dropping it, because without it a crash report is close to useless. Your tests require scrubbing, not removal. If San prefers removal, it's a one-line change.
+   > - I kept that scrubbed text rather than dropping it, because without it a crash report is close to useless. Your tests require scrubbing, not removal. **San decided to keep it (22 Dec 2026)**, and privacy-rules.md records the exception.
    > - Tests: your three cases pass, plus an allowlist test with personal data in contexts, frames, device name and server name, and five code spellings. Ordinary error text is kept. The old scrubber fails 9 of these.
 
 6. **Medium · Deletion changes rate-limit accounting.** `20261222000500_invite_rate_limit_30.sql:41–44` equates a missing row with a never-issued code. After the cascade, retrying a used code counts as a fresh failure. Assertion 7 shows that at 29 failures this blocks the next valid invite, whereas the same used code was exempt before deletion. The different limit behavior can also disclose whether an invite row still exists. Agree on a uniform invalid-code policy with San or retain a privacy-safe non-identifying issuance record if the exemption and never-reissue guarantee must hold. Keep deleted codes unusable.

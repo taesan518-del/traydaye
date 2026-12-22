@@ -261,6 +261,53 @@ Delivery rules:
 - **Account deletion** is the only thing that removes events: pending rows are cancelled and PostHog events are deleted.
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
+### Private service tables
+These four tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026.
+- **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
+- None of them holds a name, an email address or a raw IP address.
+- Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
+
+#### invite_failures
+Counts failed invite guesses, for the limit of 30 per network address per 15 minutes.
+
+| column | type | notes |
+|---|---|---|
+| client_key | text | keyed hash (HMAC-SHA256) of the caller's IP address; not unique |
+| failed_at | timestamptz | |
+
+- A row is added for a code that was never issued, and when a pending sign-up switches to a different email.
+- **Kept:** 15 minutes, then deleted by the client's next check or the purge job.
+
+#### issued_invite_codes
+Remembers which codes were ever issued, so a used, expired, revoked or deleted code never counts as a guess and is never issued again.
+
+| column | type | notes |
+|---|---|---|
+| code_hash | bytea PK | SHA-256 hash of the code; no link to a person, account or time |
+
+- **Kept:** indefinitely. It survives account deletion and invite revocation on purpose, and no job removes it.
+
+#### account_deletions
+Records that an account's deletion has started, even if it has no profile yet, so it can't join or see a name while deletion finishes.
+
+| column | type | notes |
+|---|---|---|
+| user_id | uuid PK FK auth.users, CASCADE | |
+| requested_at | timestamptz | first request; repeats don't change it |
+
+- **Kept:** until the Auth user is removed, normally within the same request. If that removal fails, the cleanup job removes the user, and this row with it, once the request is an hour old.
+
+#### pending_signups
+Links an invite to the one person currently signing up with it, so an invite can't hold more than one unverified account, and limits code emails to one a minute.
+
+| column | type | notes |
+|---|---|---|
+| code | text PK FK cohort_invites, CASCADE | the invite code |
+| user_id | uuid unique FK auth.users, CASCADE | |
+| email_sent_at | timestamptz | when the last code was sent |
+
+- **Kept:** until the person joins, switches invite, is replaced by another email on the same invite, or the invite or Auth user is removed. The cleanup job removes Auth users who haven't joined an hour after they were created, and this row with them.
+
 ## Access matrix
 
 Each cell lists every allowed operation, including privileged workflows. "None" means denied. Parent cascades and the stated SET NULL run only during an authorized removal. "Via" means a checked operation with no direct client write. Other members read profiles only through the projection. Unrestricted table change streams are not enabled.
@@ -284,6 +331,10 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | user_outfit_items | Self; scoped grant and rendering operations | Redemption or award trigger | None | Account cascade only |
 | achievements | Only those awarded to self; San; award operation | San seeds the catalog | None | None |
 | user_achievements | Recipient and San | San, via manual award | None | Account cascade only |
+| invite_failures | Invite check only | Invite check and sign-up binding | None | Invite check and purge job, after 15 minutes |
+| issued_invite_codes | Invite check only | Trigger on a new invite | None | None |
+| account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
+| pending_signups | Sign-up operations only | Sign-up binding | Sign-up binding | Sign-up binding and redemption; invite and account cascades |
 
 `bite_counts`:
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.
