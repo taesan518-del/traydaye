@@ -398,3 +398,33 @@ Apply SQL fixes through new migrations. Keep the hosted gateway address check op
 I queried the local PostgreSQL catalogs against the private service tables and access matrix in `docs/data-model.md`. All four had RLS enabled, zero policies and no table privileges for anon, authenticated or service_role. Columns, nullability, keys, uniqueness and cascades matched. Both cleanup jobs run every 15 minutes. The issued-code table contains only a hash. The remaining lifecycle mismatches concern cleanup and sign-up operations in findings 2 and 4.
 
 Both original attack-test files were byte-for-byte identical to `3b9dcde` and all 14 assertions passed. The Maestro cold-launch timeout increased to 60 seconds with the visibility assertion intact. I ran `npm run typecheck`, `npm run lint`, `npm test` (56/56), `supabase test db` (238/238) and `maestro test e2e/` (3/3 on the installed iPhone 18 Pro simulator build). The extra checks above used synthetic local fixtures and in-memory event data. No application or test files were changed.
+
+## Codex third review · 22 Dec 2026 · e38605b
+
+**Recommend merge.** No must-fix issue found in the four fixes reviewed. This verdict covers the local pilot build and database. The hosted checks in Unsure 8 remain open.
+
+### Findings 1, 2, 4 and 5
+
+- **1 · Preview.** In `b33a778`, a preview that lost to removal returned `no_account`, and one that lost to a freeze returned `account_deleting`. Neither response included a name. A verified pending user could preview. A member received `already_member`.
+- **2 · Cleanup.** When joining won, the Auth user, profile, used invite and queued event survived. When cleanup won, the join was refused cleanly and left the invite unused. In a separate rolled-back check, a joined user with 90-day-old Auth activity survived cleanup. After a deletion request, cleanup kept the frozen account at 59 minutes and removed it at 61 minutes.
+- **4 · Sending codes.** Concurrent preparations authorized one invite email per address within the minute. Correcting to a verified address removed the unverified typo, counted the switch and allowed the verified user to join. A verification that won the race preserved the verified user. The tests also covered a late bind after redemption and a retry after a failed send.
+- **5 · Crash privacy.** In `d0cf107`, JavaScript reports use fixed codes and allowlisted fields. Native crash reporting is off. The SDK transport test and two additional in-memory envelopes contained no synthetic name, email, invite, OTP text, personal file path or attachment. The SDK added its own version metadata. No report was sent to Sentry.
+
+### Overlap and retention checks
+
+All 200 ordered pairs in suite 13 passed. A separate local run with 40 PostgreSQL clients mixed preview, join, deletion freeze, cleanup and send preparation. All 400 transactions rolled back as intended, averaging 241 ms including fixture setup. No deadlock or two-second lock timeout occurred. This measures database work only, excluding email delivery.
+
+The local `private.code_sends` catalog matches the model. It has a SHA-256 email hash as the bytea primary key, a random UUID send ID and a timestamp with time zone, all non-null. RLS is enabled with no policies or grants to anon, authenticated or service_role. Cleanup retained a 55-second row and removed 61-second and 16-minute rows. The active job runs every 15 minutes, so a one-minute reservation can remain stored for about 16 minutes total. Only the matching send ID released a failed attempt immediately.
+
+### Can wait
+
+- **A slow Auth row can delay unrelated users.** In migration 00700, `preview_invite_for` takes the global lock before waiting for the user row. Holding one row open in another transaction made an unrelated preview wait 2.02 seconds on the advisory lock. Both completed when I released the row. Monitor waits during the pilot and consider bounded retries or narrower locks before scaling. Also clarify the locking description in data-model.md. `prepare_signup` reads verification state without first locking that Auth row (lines 113–126).
+- **One failed-send exception to retention.** In `redeem-invite/index.ts:103–111`, if Auth reports `email_exists` after preparation, the early return switches to client sign-in without releasing the invite reservation. The hash then follows ordinary cleanup instead of the documented immediate release. Release that send ID before returning and test the branch. I found this by inspection. The confirmed address can still use client sign-in.
+- **Late bind after switching invites.** I prepared the same email on A and then B, created the unverified fixture and bound A. The result was `ok` although only B was pending. Migration 00700 lines 189–204 check for any live reservation for the address. Distinguish the original invite from another live reservation so A can return `superseded` while preserving B's user. No duplicate send or lost account occurred.
+- **Intermittent Maestro edit.** The first run passed 3/4. In `correct_mistyped_email.yaml`, the captured email field still contained the typo through its `@` followed by the full new address. The exact-value assertion caught this before submission. On the unchanged rerun the corrected address passed the assertion, the emailed code worked and the user reached Hall. I confirmed zero Auth rows for that typo and one profile for the corrected address. Make the flow verify an empty field after erasing and keep the exact-address assertion.
+- **Jest teardown.** The normal run warned that a worker was forced to exit. A repeat with `--detectOpenHandles` passed all 57 tests without identifying an open handle.
+
+### Verification on review/01-foundations
+
+`npm run typecheck` and `npm run lint` passed. `npm test` passed 57/57. `supabase test db` passed 492/492 in 13 files.
+`maestro test e2e/` passed 4/4 on the unchanged full rerun using the installed iPhone 18 Pro simulator app. Its JavaScript bundle matched the local Release build byte for byte. Only this review file changed.
