@@ -213,3 +213,29 @@ Also try:
 | `maestro test e2e/` | pass, 3 of 3 flows (iPhone 18 Pro simulator, iOS 27.3, Release build rebuilt from this branch) |
 | `bash e2e/api/smoke.sh` | pass, 33 checks |
 | `npx expo export --platform ios` | bundles; no service-role key in the bundle |
+
+## Codex review · 22 Dec 2026
+
+**Request changes.** Reviewed `acd3b9f..600dd11` against main. The existing tests cover single-use profile creation well. The deletion boundary and pre-verification account creation still need work before approval.
+
+### Findings in priority order
+
+1. **High · Frozen accounts can still read names.** In `20261222000300_redemption_and_deletion.sql:69–74`, the privileged existing-member lookup returns the owner's display name even after the freeze. The new pgTAP assertion 5 reproduces this while Auth removal is pending. Separately, `redeem-invite/index.ts:78–83` checks only Auth before returning a valid invite's name, so a frozen caller with a valid code can still preview it. Require a non-deleting caller for both paths, while allowing legitimate pending users. Verify that retries after freezing disclose no name.
+
+2. **High · Deletion before onboarding can leave an active member.** In the same migration at lines 131–138, the freeze only updates an existing profile. If Auth removal stalls for a profileless caller, there is no deletion marker. Assertions 8–10 show a subsequent redemption succeeds, consumes the invite and queues a new event. The account now escapes both cleanup conditions. Persist deletion intent independently of profile existence, serialize it with redemption on the same account, and revoke sessions at freeze. Test both orderings and a failed Auth removal.
+
+3. **High · The app treats an unauthorized deletion as complete.** `src/features/auth/api.ts` accepts every 401 in `deleteAccount`. The gateway or handler can reject authentication before any freeze occurs. The new Jest test shows this resolves normally and signs out, leaving the user unaware their account may still exist. Require confirmed deletion or a trusted idempotent result. On ambiguous failure, explain that deletion is unconfirmed and offer reauthentication and retry.
+
+4. **High · One invite can provision multiple confirmed Auth users before OTP verification.** In `redeem-invite/index.ts:57–75`, each valid start calls admin creation with email confirmation set. No reservation binds the pending signup to the invite. The 30-failure limit never charges valid starts. This conflicts with the verification order in `docs/data-model.md` and lets one code create many temporary Auth records. It does **not** prove access to someone else's inbox or multiple profiles per code. Require proof of email ownership before confirmation, bound pending work per invite and client, and make repeat starts idempotent. If Auth requires a different lifecycle, resolve that contract with San before merging.
+
+5. **Medium · Crash reports can retain personal data.** `src/lib/sentryScrub.ts` copies arbitrary contexts and only matches uppercase, contiguous or single-hyphen invite codes. Three Jest cases preserve a synthetic email and two accepted code spellings. This demonstrates a filtering gap. No external transmission was observed. Allowlist safe diagnostic fields and exclude arbitrary text and nested payloads before enabling Sentry.
+
+6. **Medium · Deletion changes rate-limit accounting.** `20261222000500_invite_rate_limit_30.sql:41–44` equates a missing row with a never-issued code. After the cascade, retrying a used code counts as a fresh failure. Assertion 7 shows that at 29 failures this blocks the next valid invite, whereas the same used code was exempt before deletion. The different limit behavior can also disclose whether an invite row still exists. Agree on a uniform invalid-code policy with San or retain a privacy-safe non-identifying issuance record if the exemption and never-reissue guarantee must hold. Keep deleted codes unusable.
+
+Apply SQL fixes through new migrations. Keep the hosted gateway address check open until the Sydney deployment exists. The local results cannot establish which address that gateway supplies.
+
+### Verification by Codex
+
+- On the slice, `npm run typecheck` and `npm run lint` passed, `npm test` passed 30/30 and `supabase test db` passed 115/115, including concurrent redemption, owner-only access, cleanup and the 30-failure boundary.
+- On `review/01-foundations` at `3b9dcde`, typecheck and lint passed. Jest passed 30/34 and pgTAP passed 120/125. All nine failures are new regression assertions described above. Normalized replay by a second account was refused. No existing tests were changed.
+- `maestro test e2e/` passed 3/3 on an unchanged full rerun using the installed iPhone 18 Pro simulator build and Homebrew JDK. The first full run passed 2/3. New-member onboarding timed out waiting for `invite-screen` even though the failure screenshot showed the invite form. The cause is unconfirmed. Both runs passed the deletion flow.
