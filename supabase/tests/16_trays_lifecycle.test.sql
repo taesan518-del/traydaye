@@ -2,6 +2,9 @@
 begin;
 select plan(44);
 delete from auth.users;
+-- Local photos too, e.g. from Maestro runs. Rolled back like everything else.
+set local storage.allow_delete_query = 'true';
+delete from storage.objects where bucket_id = 'tray-photos';
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated', now()),
   ('00000000-0000-0000-0000-0000000000b2', 'other@example.test', now(), 'authenticated', 'authenticated', now()),
