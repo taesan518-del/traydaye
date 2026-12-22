@@ -16,6 +16,7 @@ Each has a working choice in place that is easy to undo.
 
 9. **Pilot builds need one check** (Codex, can wait): a build is only free of the photo picker if `EXPO_PUBLIC_TEST_PHOTO_LIBRARY` isn't set when it is made. 02b should remove the picker.
 10. **The server checks a photo's structure, not that it can be drawn** (Codex, can wait). A damaged file sent by something other than our app could be saved as a tray with a blank photo, seen only by its sender. A full check needs an image decoder on the server.
+11. **Nobody is told once that a photo was deleted** (Codex, can wait). privacy-rules.md asks for a one-time notice. For now only the tray itself says so. It needs an extra field, and matters most once the privacy check exists. Shall it go in the privacy check slice?
 
 ## What changed
 - **First fixes** (`Forget the email hash…`): a send that Auth reports as failed now clears both places the hashed email was kept, including when the address turned out to be verified already. The Maestro typo flow erases until nothing of the typo is left. The invite-switching bug is untouched, as San asked. docs/spec.md has the sharing limits.
@@ -386,3 +387,138 @@ Verdict: must fix 1
 5. **Expired links after a slow answer · fixed.** Links that have run out are dropped on arrival, and an older answer can't replace a newer one (two new `usePhotoLinks` tests).
 
 **6, 7 and 8 wait for San:** Questions 9, 10 and 3.
+
+## Codex review 3 (last) · 23 Dec 2026 · full reply, word for word
+
+<!-- codex-3 start -->
+I found **no remaining must-fix findings** in slice 02a. The late-upload race from review 2 is fixed at the database transaction level. The earlier fixes remain in place.
+
+I found no direct path for another member to read a private tray, obtain its photo URL or delete it. I also found no weakened existing test.
+
+## Must fix
+
+None identified.
+
+### Review 2's deletion race is fixed
+
+**High confidence · Code review, supported by your reported integration results**
+
+- `supabase/migrations/20261223000400_refuse_late_photos.sql:11–33, 140–158, 163–198`
+- `supabase/functions/delete-account/index.ts:52–68, 102–119`
+- `supabase/tests/18_tray_races.test.sql:53–70`
+- `e2e/api/trays.mjs:230–238`
+
+The new Storage trigger requires a matching tray that is still `uploading` and holds a shared row lock until the Storage transaction finishes.
+
+That resolves both possible orderings.
+
+- **The upload wins.** Account deletion waits for the transaction to commit, then finds the photo and removes it.
+- **Deletion wins.** The reservation becomes `deleting`, or disappears with the account. The trigger refuses the late upload.
+
+The scheduled account cleanup also closes outstanding reservations before removing accounts.
+
+The integration test is materially stronger now. It establishes that a slow upload succeeds against a live reservation, then repeats the operation across account deletion and checks both Storage records and physical files.
+
+I would close review 2's must-fix finding. Hosted Supabase compatibility remains an unverified deployment dependency.
+
+## Can wait
+
+### 1. The picker can still reach a pilot build
+
+**High confidence · Code review**
+
+- `src/features/log/photoLibrary.ts:9–17`
+- `src/features/log/__tests__/photoLibrary.test.ts:25–41`
+- `app/(tabs)/log/index.tsx:65–67`
+
+A release build made with `EXPO_PUBLIC_TEST_PHOTO_LIBRARY=on` enables the picker. The existing test establishes what happens when the flag is absent. It cannot establish that the pilot build will never receive it.
+
+I accept San's development and test exception.
+
+**Change:** Remove the picker in 02b as planned, or enforce a test-only build profile and reject pilot builds containing the flag. Check the actual distribution bundle before TestFlight.
+
+### 2. The server still accepts an invalid JPEG
+
+**High confidence · Independently reproduced**
+
+- `supabase/functions/_shared/jpeg.ts:52–66, 77–85`
+- `supabase/functions/save-tray/index.ts:53–54`
+
+I reran the malformed-image check. An 18-byte JPEG declaring 1080 × 1080 dimensions with an empty scan still passes `isCleanPhoto`.
+
+The normal app preparation path re-encodes the image. This primarily affects submissions outside that path and could leave the submitting owner with an unusable photograph.
+
+**Change:** Validate with a bounded image decoder before accepting the save. Cover empty scans, malformed frames and truncated image data.
+
+### 3. The required logging analytics event is missing
+
+**High confidence · Code review**
+
+- `supabase/migrations/20261223000400_refuse_late_photos.sql:74–77`
+- `docs/analytics-events.md:41–42, 88–95`
+
+The final version of `finish_tray` saves the tray without queuing a `log` event. The pilot's retention and logging measurements depend on those events.
+
+**Change:** Queue the event transactionally on the first successful save, with an independent random `log_id` and a stable delivery ID. Test that retries produce exactly one event.
+
+Complete this before pilot measurement begins.
+
+### 4. The one-time photo deletion notice is missing
+
+**High confidence · Code review**
+
+- `src/features/log/TrayPhoto.tsx:28–43`
+- `src/features/log/messages.ts:14–15`
+- `docs/privacy-rules.md:89–90`
+- `docs/data-model.md:119, 143–144`
+
+The tray screen correctly distinguishes pending removal from confirmed removal. However, someone who never reopens the affected tray receives no one-time notice that its photo was deleted.
+
+This matters particularly in 02a because every unchecked photograph reaches the 24-hour cutoff. The data model acknowledges that notice tracking is deferred.
+
+**Change:** Add the owner-only acknowledgement timestamp and show the notice once after confirmed removal. Keep the existing permanent label on the tray.
+
+## Earlier fixes rechecked
+
+| Finding | Third review |
+|---|---|
+| Late upload after account deletion | **Fixed** through the Storage trigger and row locking. |
+| Cleanup requires subsequent app activity | **Fixed.** Independent scheduled cleanup remains in place. |
+| Replaying a save recreates a deleted tray | **Fixed.** Deleted save keys survive tray removal. |
+| Interrupted preparation leaves temporary originals | **Fixed for the reviewed paths.** Startup, session termination and picker-failure cleanup remain present. |
+| Crashed reservation mistaken for deletion | **Fixed.** The sweep releases the original save key. |
+| App encourages resaving a deleted tray | **Fixed.** The distinct `deleted` response clears the selected photo. |
+| Scheduled cleanup integration test depends on app activity | **Fixed.** The revised test establishes pending work before invoking the scheduled functions. |
+| Staggered expiry and delayed link responses | **Fixed.** Expired responses are filtered and superseded requests discarded. |
+| Premature deletion confirmation in the UI | **Fixed.** Pending and confirmed removal have separate messages. |
+
+These conclusions are based on source and test inspection.
+
+## Access, metadata and test integrity
+
+- **Owner-only access.** The tray RLS policy, private bucket, authenticated caller identification, service-only operations and photo URL filtering remain consistent with private logging.
+- **Blocked users.** `supabase/tests/15_trays_access.test.sql:2, 69–78` uses a stranger to represent every other member. Add explicit blocked-user coverage when blocking exists.
+- **Repeated and overlapping saves.** Reservation uniqueness, row locking, stale reservation replacement and deleted-key retention cover the reviewed retry paths.
+- **Metadata.** I ran the shared JPEG stripping function against `e2e/media/tray.jpg`. The supplied fixture contained EXIF, the test camera name and the test comment. All three were absent afterwards.
+- **Test integrity.** No existing assertion appeared weakened or removed. The mistyped-email flow retains its final address assertion and adds an erasure check. The API smoke changes add coverage.
+- **Approved scope.** I accepted the ten categories, private-only logging, temporary development/test picker and unchanged invite-switching bug.
+
+## Verification performed
+
+| Check | Result |
+|---|---|
+| `git diff main...HEAD` | Reviewed |
+| `git diff --check main...HEAD` | Passed |
+| JPEG fixture metadata removal | Passed for inspected markers |
+| Malformed JPEG acceptance | Reproduced |
+| Typecheck, lint, Jest 102, pgTAP 652, Maestro 5/5 and both API scripts | Your reported passing results |
+| Live Storage races and hosted trigger compatibility | Not independently executed |
+
+I kept the workspace read-only and made no changes.
+
+**Verdict: no must-fix findings**
+<!-- codex-3 end -->
+
+### Replies to review 3 (Claude Code)
+
+No must-fix findings, so no code changed after this review. The four can-wait findings are left for San: Questions 9, 10, 3 and 11. Blocked-user tests come with blocking, which doesn't exist yet.
