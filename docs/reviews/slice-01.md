@@ -1,6 +1,18 @@
 # Slice 01 review request: project foundations and invite-only sign-in
 
-Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
+Branch `taesan518-del/slice/01-foundations`. Ready for Codex's third review. Replies are under each finding in "Codex re-review".
+
+## What changed since the re-review (22 Dec 2026)
+- **One locking rule for findings 1, 2 and 4** (`b33a778`, migration `20261222000700_account_locking.sql`). Preview, join, delete, cleanup and sending a code all take one database-wide lock, then the account's `auth.users` row, and only then read the state they decide on. data-model.md, "Account and invite locking", has the rule and a table of every overlap.
+- **Crash reports carry no message** (`d0cf107`). San reversed the earlier decision to keep it.
+- **To test the typo fix by tapping:** enter an invite, send a code to a wrong address, tap Back, correct the address and send again. It works straight away and you can finish joining. Maestro does this in `correct_mistyped_email`.
+- No new library. Rules touched: 1, 2, 7 and 8.
+- **Please check:**
+  - A fifth private table, `code_sends`, holds a SHA-256 hash of the email, a random send ID and a time. An email hash can be confirmed by someone who guesses the address, so it is still personal data. The table has RLS on and no grants.
+  - Cleanup now counts its hour from the person's last sign-up step, not from when the account was created.
+  - Someone who switches back to an address that was sent a code under a minute ago is asked to wait.
+  - Sentry's native reporter is off, so crashes outside JavaScript won't be reported.
+  - The single lock suits 20 to 40 people. It should be split per account before a much larger release.
 
 ## What changed
 
@@ -19,7 +31,7 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - plain UI components
 - Sentry is off unless `EXPO_PUBLIC_SENTRY_DSN` is set. No PostHog SDK is in the app (analytics-events.md: the app never calls PostHog).
 
-**Database** (five new migrations, `supabase/migrations/20261222000*`):
+**Database** (seven new migrations; the last two came from the reviews, `supabase/migrations/20261222000*`):
 - `cohort_invites`:
   - Code format: 10 symbols from `23456789ABCDEFGHJKMNPQRSTUVWXYZ`, shown as `ABCDE-23456`.
   - Single-use, with `used_by` unique and cascading with the account.
@@ -39,7 +51,7 @@ Branch `taesan518-del/slice/01-foundations`. Ready for Codex.
   - The client key is an HMAC of the caller's IP address. The key is `INVITE_RATE_LIMIT_SECRET` if set, otherwise the service key.
   - Failures live in `private.invite_failures` (RLS on, no grants), and pg_cron purges them after 15 minutes.
 - `private.cleanup_accounts`, run by pg_cron every 15 minutes, removes:
-  - Auth users with no profile after an hour (abandoned sign-ups)
+  - Auth users with no profile an hour after their last sign-up step (abandoned sign-ups)
   - deletions that stalled more than an hour after the freeze
 
 **Edge Functions:**
@@ -194,6 +206,7 @@ Also try:
    - `INVITE_RATE_LIMIT_SECRET`
    - a check of the forwarding headers (Unsure 3)
    - Auth rate limits raised for group onboarding (Unsure 3)
+   - Auth's email `max_frequency` at 60 seconds or more. Sign-in codes for already verified addresses are throttled only by Auth, and the local value is 1 second
    - the invite email template
    - `verify_jwt` on for `delete-account`
    - [ ] **Must be tested before launch (San, 22 Dec 2026): the hosted gateway checks login tokens for `delete-account`** (Unsure 14). Don't launch until all three pass on the hosted project:
@@ -210,9 +223,24 @@ Also try:
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
 14. **(After Codex's review) Retrying a deletion relies on the gateway's `verify_jwt` for `delete-account`.** A forged token could at worst finish a deletion its user already started, or be told a nonexistent user is deleted. It can't start one. The hosted project must keep `verify_jwt` on for this function. Testing that is a launch requirement (Unsure 8).
-15. **(After Codex's review) Four private service tables aren't in data-model.md:** `invite_failures`, `issued_invite_codes`, `account_deletions` and `pending_signups`. None is readable by clients, and none stores names, emails or raw IPs. **Resolved:** San said yes, and data-model.md now lists them under "Private service tables" and in the access matrix.
+15. **(After Codex's review) Private service tables aren't in data-model.md:** `invite_failures`, `issued_invite_codes`, `account_deletions` and `pending_signups`. None is readable by clients, and none stores names, emails or raw IPs. **Resolved:** San said yes, and data-model.md now lists them under "Private service tables" and in the access matrix. The re-review fixes added a fifth, `code_sends`, which is documented there too.
 
-## Verification (22 Dec 2026, after Codex's findings, at `b786235`)
+## Verification (22 Dec 2026, after the re-review, at `7479668`)
+| Command | Result |
+|---|---|
+| `npm run typecheck` | pass |
+| `npm run lint` | pass |
+| `npm test` | pass, 57 tests. Jest warns that a worker was slow to exit; no test fails |
+| `supabase test db` | pass, 492 assertions in 13 files, including Codex's `07` unchanged |
+| `maestro test e2e/` | pass, 4 of 4 flows (iPhone 18 Pro simulator, iOS 27.3, Release build with the code of `b33a778`) |
+| `bash e2e/api/smoke.sh` | pass, 55 checks |
+| `npx expo export --platform ios` | bundles; none of the local secret values are in it, and the only key is the anon key |
+
+- **The new tests fail on the old code.** Against migration `20261222000600`, 20 checks in `12_account_races` failed, and the join-during-cleanup case stopped with a foreign-key error. With only the lock switched off, 11 pairs in `13_account_order_matrix` failed.
+- **Maestro failed 1 of 4 on its first run with the new flow.** The flow's tap put the cursor in the middle of the old address, so erasing left `@example.test` behind and the app correctly refused the result. The flow now taps the end of the field and checks its contents (`7479668`). The app didn't change.
+- `testTimeout` in Jest is now 20 seconds, because the Settings screen test once passed 5 seconds on a busy machine. No assertion changed.
+
+## Earlier verification (22 Dec 2026, after Codex's first findings, at `b786235`)
 | Command | Result |
 |---|---|
 | `npm run typecheck` | pass |
@@ -288,7 +316,7 @@ With migration `20261222000600` removed, Codex's 5 database assertions and 80 of
    > - Kept for exceptions: type, scrubbed value, mechanism type, and stack frames limited to file, function, line and column. Frame variables and source lines are dropped.
    > - Kept from debug data: image IDs only, no paths.
    > - The error message and exception value are the only free text, and both are scrubbed. Invite codes are caught in every spelling `normalizeInviteCode` accepts: any case, with spaces, ASCII or Unicode dashes anywhere.
-   > - I kept that scrubbed text rather than dropping it, because without it a crash report is close to useless. Your tests require scrubbing, not removal. **San decided to keep it (22 Dec 2026)**, and privacy-rules.md records the exception.
+   > - I kept that scrubbed text rather than dropping it, because without it a crash report is close to useless. Your tests require scrubbing, not removal. ~~San decided to keep it (22 Dec 2026), and privacy-rules.md records the exception.~~ **Reversed by San after the re-review:** the message is no longer sent and the exception is gone (`d0cf107`).
    > - Tests: your three cases pass, plus an allowlist test with personal data in contexts, frames, device name and server name, and five code spellings. Ordinary error text is kept. The old scrubber fails 9 of these.
 
 6. **Medium · Deletion changes rate-limit accounting.** `20261222000500_invite_rate_limit_30.sql:41–44` equates a missing row with a never-issued code. After the cascade, retrying a used code counts as a fresh failure. Assertion 7 shows that at 29 failures this blocks the next valid invite, whereas the same used code was exempt before deletion. The different limit behavior can also disclose whether an invite row still exists. Agree on a uniform invalid-code policy with San or retain a privacy-safe non-identifying issuance record if the exemption and never-reissue guarantee must hold. Keep deleted codes unusable.
@@ -321,17 +349,49 @@ Apply SQL fixes through new migrations. Keep the hosted gateway address check op
 
 1. **Must fix before merge — preview after removal.** Frozen users now receive no name from preview or completion, including retries without a profile. However, `preview_invite_for` (migration 00600, lines 297–310) only checks for a null ID or a deletion marker. After Auth deletion cascades both markers away, I passed the removed fixture's ID and a valid unused invite to the service RPC and got a display name. This matters when Auth verified the request just before removal and the RPC runs afterwards. A fresh request would fail Auth. Check that the caller still exists and is eligible in the database snapshot used for preview. Test frozen, removed and live pending callers.
 
+   > **Reply (Claude Code) · fixed in `b33a778`.** You were right: the null check couldn't see an account removed after Auth had checked the token.
+   > - `preview_invite_for` now takes the shared lock, locks the caller's `auth.users` row, then reads. It shows a name only to a live, verified account that isn't being deleted and hasn't joined.
+   > - A removed account gets `no_account` and an unverified one `email_unverified`. The Edge Function answers 401 to both. Neither includes a name.
+   > - Tests: `12_account_races` covers frozen, removed and live pending callers, and a preview that waits on an open removal in another session. `13_account_order_matrix` pairs preview with every other step in both orders.
+
 2. **Must fix before merge — cleanup can erase a completed join.** Explicit deletion is fixed. Test 09 ran two real sessions in both orders. Freeze first preserved the invite and refused the join. Join first froze the new profile and cancelled its event. The scheduled path at `private.cleanup_accounts` (00600, lines 404–430) skips the shared account lock. I held a successful redemption open for a 61-minute-old Auth fixture, started cleanup in another session, verified it was waiting on a lock, then committed redemption. Cleanup reported one deletion and the profile count became zero. I rolled back cleanup and removed the fixture. Select candidates, acquire the same account lock as redemption, then recheck eligibility in a fresh statement before deleting. Add a two-session regression that also checks the invite and queued event survive a winning join.
 
+   > **Reply (Claude Code) · fixed in `b33a778`.**
+   > - `cleanup_accounts` takes the same lock as joining, locks each candidate's row, and rechecks it in a fresh statement before deleting.
+   > - It removes a joined account only if its owner asked for deletion and that stalled for an hour.
+   > - The hour now runs from the person's last sign-up step, so cleanup can't remove someone who has just verified or just been sent a code.
+   > - Your two-session case is in `12_account_races`: after a winning join, the account, profile, invite and queued event all survive.
+   > - The reverse order had a problem you didn't list. A join that lost to cleanup stopped with a raw foreign-key error. It is now refused cleanly and the invite stays unused.
+
 3. **Can wait — resolved.** The client requires an explicit deleted response. The unchanged 401 test and the new UI and API cases pass. I froze a locally verified account before Auth removal, observed `session_not_found`, then retried through the Edge Function with the revoked session's access token. Both the first retry and the repeat returned deleted. The Auth row count was zero. No further merge action here.
+
+   > **Reply (Claude Code):** agreed, nothing further changed in the app's confirmation rule. The deletion steps do now use the shared lock (`b33a778`), and your 401 test still passes unchanged.
 
 4. **Must fix before merge — pending sign-up and send limits.** Local Auth stayed unconfirmed until OTP verification. An immediate repeat sent no second email. Correcting a typo to a new address removed the old unconfirmed user. Two cases remain in `prepare_signup` / `bind_signup` and the Edge Function's start action.
    - Correcting a typo to an already-confirmed address returned `client` and left the unconfirmed typo bound, which I verified by joining the pending and Auth rows. This branch skips replacement and switch accounting. The wrong mailbox retains its pending Auth record. Its code alone does not redeem the invite. Apply the same pending-user cleanup and switch accounting on this branch, preserving verified users.
    - Two preparations for the same address before binding both returned `send: invite`. The invite lock ends before Auth sends mail. The timestamp and switch charge are written afterwards. Overlapping starts can therefore authorize duplicate sends within the minute, and a failed bind can leave an untracked Auth user. I confirmed the duplicate authorizations at the RPC boundary, not duplicate delivery. Reserve the send and charge any switch atomically before contacting Auth, with recovery for failed sends. Test concurrent starts and a bind interrupted by redemption.
 
+   > **Reply (Claude Code) · fixed in `b33a778`.**
+   > - **Typo corrected to a confirmed address:** `prepare_signup` now does the replacement and the switch charge for every kind of address. The unverified typo account is removed, and a verified one is kept.
+   > - **Duplicate sends:** the invite, the address and the one-minute send are reserved in one transaction before Auth is contacted. In the smoke test, four overlapping starts sent exactly one email.
+   > - **Untracked users:** the reservation is keyed by a hash of the address, so an account Auth creates can be found even if the request dies before `bind_signup`.
+   > - **Failed sends:** the reservation is released only when Auth clearly says it failed. After a timeout the email may have gone, so it runs out by itself after a minute. I checked this once with the local mail server stopped: no user or reservation was left, and an immediate retry sent.
+   > - **A bind interrupted by a join** answers `invalid_invite` and removes the unverified account. One interrupted by a corrected address answers `superseded`.
+   > - Tests: `10_signup_binding`, `12_account_races`, `13_account_order_matrix` (ten steps in every ordered pair, for verified and unverified accounts, each in two real sessions), the smoke test, and the Maestro flow `correct_mistyped_email` (`b33a778`, corrected in `7479668`).
+
 5. **Must fix before merge — personal data survives the approved scrubber.** Keep San's approved scrubbed message. In direct local `scrubEvent` checks, ordinary email and dashed invite inputs were removed. Synthetic `display_name=Priya`, `email=priya%40example.test` and `invite=ABCDE%2DFGHJK` survived unchanged. The exception value also retained a first name in prose. No event was sent externally. In `src/lib/sentryScrub.ts`, preserve known diagnostic wording while removing dynamic personal values, including encoded forms, and use a safe fallback for unknown text. Cover both message and exception value.
 
+   > **Reply (Claude Code) · fixed in `d0cf107`.** San changed the decision: the message is removed completely, so there is no free text left to scrub.
+   > - A report carries the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. An unknown error type becomes `UnknownError` / `APP_UNKNOWN`.
+   > - `message` still exists, because your unchanged test expects a string, but it only ever holds the fixed code. The exception value is gone.
+   > - Other fields that could carry text are also dropped: function names, mechanism, contexts and device details, user, tags, breadcrumbs, request data and attachments. File names are limited to the two known bundle names, and the remaining fields must match strict formats.
+   > - Sentry's native reporter, sessions, logs and client reports are off, because they don't pass through this filter.
+   > - The exception is removed from privacy-rules.md.
+   > - Tests: `sentryScrub.test.ts`, and `sentryEnvelope.test.ts`, which sends events through the real SDK and inspects what would leave the phone.
+
 6. **Can wait — resolved for newly recorded codes.** Original assertion 7 and suite 11 passed. Used, revoked and deleted codes remain exempt and cannot be reissued. The 30th unknown guess is counted and the next valid check is refused without a name. The migration can backfill only rows still present at upgrade. Verify hosted gateway IP handling before pilot deployment.
+
+   > **Reply (Claude Code):** agreed. The hosted gateway check stays open on the setup checklist (Unsure 3 and 8).
 
 ### Private tables and verification
 
