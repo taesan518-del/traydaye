@@ -1,4 +1,4 @@
-import { admin, logFailure } from './http.ts';
+import { admin, logFailure, url } from './http.ts';
 
 // Tray photos in Storage. Never log a path or a URL (docs/privacy-rules.md).
 
@@ -22,14 +22,50 @@ export async function settle(): Promise<void> {
   if (error) logFailure('settle_trays', error);
 }
 
-async function sweep(): Promise<void> {
-  const { data, error } = await admin.rpc('photos_to_purge', { p_limit: 100 });
-  if (error) {
-    logFailure('photos_to_purge', error);
-    return;
+const UPLOAD_TIMEOUT_MS = 30_000;
+
+/**
+ * Stores a new photo, never replacing one. Cancelled after 30 seconds.
+ * `unknown`: no clear answer came back, so the photo may still arrive.
+ */
+export async function storePhoto(path: string, photo: Uint8Array): Promise<'stored' | 'refused' | 'unknown'> {
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  try {
+    const response = await fetch(`${url}/storage/v1/object/${BUCKET}/${path}`, {
+      method: 'POST',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'max-age=0',
+        'x-upsert': 'false',
+      },
+      body: photo,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+    });
+    await response.body?.cancel();
+    if (response.ok) return 'stored';
+    logFailure('upload', { code: String(response.status) });
+    return response.status < 500 && response.status !== 408 ? 'refused' : 'unknown';
+  } catch {
+    logFailure('upload', { code: 'no_answer' });
+    return 'unknown';
   }
-  await removePhotos((data ?? []) as string[]);
-  await settle();
+}
+
+/** Removes everything that should be gone, 100 at a time. Stops at the first failure. */
+export async function sweep(): Promise<void> {
+  for (let batch = 0; batch < 20; batch += 1) {
+    const { data, error } = await admin.rpc('photos_to_purge', { p_limit: 100 });
+    if (error) {
+      logFailure('photos_to_purge', error);
+      return;
+    }
+    const paths = (data ?? []) as string[];
+    const removed = await removePhotos(paths);
+    await settle();
+    if (!removed || paths.length < 100) return;
+  }
 }
 
 /**

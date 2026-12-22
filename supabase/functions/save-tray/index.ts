@@ -1,8 +1,8 @@
 import { decodeBase64 } from 'jsr:@std/encoding@1/base64';
 
-import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
+import { admin, callerFrom, json, logFailure, readBody, url } from '../_shared/http.ts';
 import { isCleanPhoto, MAX_PHOTO_BYTES } from '../_shared/jpeg.ts';
-import { photos, removePhotos, settle, sweepLater } from '../_shared/photos.ts';
+import { removePhotos, settle, storePhoto, sweepLater } from '../_shared/photos.ts';
 
 // Saves one tray to the caller's private log (docs/data-model.md, trays and Storage).
 //
@@ -14,12 +14,12 @@ import { photos, removePhotos, settle, sweepLater } from '../_shared/photos.ts';
 // an error if nothing was saved.
 //
 // A tray appears in the log only after its photo is stored. If anything fails in between, the
-// photo is removed, and the reservation with it.
+// photo is removed, and the reservation with it. If Storage gave no clear answer, the reservation is
+// kept, hidden, until the photo can no longer arrive, and account deletion waits for it.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_BODY = Math.ceil((MAX_PHOTO_BYTES * 4) / 3) + 1024;
-const UPLOAD_TIMEOUT_MS = 30_000;
 
 type Reserved =
   | { status: 'reserved' | 'saved'; tray_id: string }
@@ -40,25 +40,6 @@ function realDate(value: unknown): string | null {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value) ? value : null;
 }
 
-/** True once the photo is stored. After a timeout it may still arrive; the sweep removes it. */
-async function store(path: string, photo: Uint8Array): Promise<boolean> {
-  let timer: number | undefined;
-  const timeout = new Promise<false>((resolve) => {
-    timer = setTimeout(() => resolve(false), UPLOAD_TIMEOUT_MS);
-  });
-  const upload = photos
-    .upload(path, photo, { contentType: 'image/jpeg', cacheControl: '0', upsert: false })
-    .then(({ error }) => {
-      if (error) logFailure('upload', error);
-      return !error;
-    });
-  try {
-    return await Promise.race([upload, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 Deno.serve(async (req) => {
   const caller = await callerFrom(req);
   if (!caller) return json(401, { error: 'unauthorized' });
@@ -73,6 +54,10 @@ Deno.serve(async (req) => {
   if (!photo || !isCleanPhoto(photo)) return json(200, { status: 'invalid_photo' });
 
   try {
+    // Before any photo can exist, so the scheduled sweep always knows where to call.
+    const { error: registerError } = await admin.rpc('register_photo_sweeper', { p_project_url: url });
+    if (registerError) throw registerError;
+
     const { data, error } = await admin.rpc('reserve_tray', {
       p_user_id: caller.id,
       p_save_key: saveKey,
@@ -87,8 +72,10 @@ Deno.serve(async (req) => {
     const trayId = reserved.tray_id;
     const path = `${caller.id}/${trayId}.jpg`;
     let saved = false;
+    let upload: Awaited<ReturnType<typeof storePhoto>> = 'unknown';
     try {
-      if (await store(path, photo)) {
+      upload = await storePhoto(path, photo);
+      if (upload === 'stored') {
         const finished = await admin.rpc('finish_tray', { p_user_id: caller.id, p_tray_id: trayId });
         if (finished.error) throw finished.error;
         saved = finished.data === true;
@@ -97,7 +84,10 @@ Deno.serve(async (req) => {
       if (!saved) {
         // abandon_tray leaves a saved tray alone, in case finish_tray worked but its answer was
         // lost. Only a tray that is really abandoned loses its photo.
-        const { data: abandoned, error: abandonError } = await admin.rpc('abandon_tray', { p_tray_id: trayId });
+        const { data: abandoned, error: abandonError } = await admin.rpc('abandon_tray', {
+          p_tray_id: trayId,
+          p_settled: upload !== 'unknown',
+        });
         if (abandonError) logFailure('abandon_tray', abandonError);
         else if (abandoned === true && (await removePhotos([path]))) await settle();
       }

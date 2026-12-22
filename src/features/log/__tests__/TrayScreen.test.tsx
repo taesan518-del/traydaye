@@ -4,7 +4,7 @@ import { Alert } from 'react-native';
 
 import TrayScreen from '../../../../app/(tabs)/log/tray/[id]';
 import { deleteTray, fetchTray } from '../api';
-import { DELETE_TRAY_UNCONFIRMED, PHOTO_EXPIRED } from '../messages';
+import { DELETE_TRAY_UNCONFIRMED, PHOTO_EXPIRED, PHOTO_EXPIRING } from '../messages';
 
 const mockDismissTo = jest.fn();
 jest.mock('expo-router', () => ({
@@ -57,6 +57,13 @@ it('shows a tray, and only leaves once its deletion is confirmed', async () => {
 it('explains a photo that passed its 24 hours, even if it has a link', async () => {
   (fetchTray as jest.Mock).mockResolvedValue({ ...tray, check_cutoff_at: '2020-01-01T00:00:00Z' });
   await render(<TrayScreen />);
-  expect(await screen.findByText(PHOTO_EXPIRED)).toBeTruthy();
+  // Not called deleted until the server has confirmed it.
+  expect(await screen.findByText(PHOTO_EXPIRING)).toBeTruthy();
   expect(screen.queryByTestId('tray-photo')).toBeNull();
+});
+
+it('says the photo was deleted once the server has confirmed it', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, photo_purged_at: '2026-12-24T00:00:00Z' });
+  await render(<TrayScreen />);
+  expect(await screen.findByText(PHOTO_EXPIRED)).toBeTruthy();
 });

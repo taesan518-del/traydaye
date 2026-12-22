@@ -144,6 +144,10 @@ try {
   check('its old link no longer works', (await fetch(URL_ + links.photos[0].path)).status >= 400);
   check('deleting again is harmless', (await fn('delete-tray', a.token, { tray_id: tray })).data.status === 'deleted');
 
+  // A late copy of a save must not bring a deleted tray back
+  const replay = await save(a, { save_key });
+  check('replaying the original save after deletion adds nothing', replay.data.status === 'deleted' && stored(a.id) === 0 && (await total(a)) === 0, replay);
+
   // Storage down
   const kept = (await save(a)).data.tray_id;
   const lost_key = randomUUID();
@@ -161,7 +165,27 @@ try {
   }
   const retried = await save(a, { save_key: lost_key });
   check('once it is back, the same save works', ['saved'].includes(retried.data.status), retried);
-  check('the sweep finishes the interrupted deletion and any upload that arrived late', await swept(() => stored(a.id) === 1 && sql(`select count(*) from public.trays where owner_id = '${a.id}'`) === '1'));
+  // Only the scheduled job from here: no request from any app.
+  sql('select private.request_photo_sweep()');
+  check('the scheduled sweep finishes the interrupted deletion by itself', await until(() => stored(a.id) === 1 && sql(`select count(*) from public.trays where owner_id = '${a.id}' and saved_at is not null`) === '1'));
+  const claim = await call('/functions/v1/sweep-photos', KEY, { token: randomUUID() });
+  check('nobody else can start it', claim.status === 401, claim);
+
+  // Storage hangs: the upload gets no answer and could still arrive
+  docker('pause', storage);
+  let hung;
+  try {
+    hung = await save(a);
+  } finally {
+    docker('unpause', storage);
+    await storageUp();
+  }
+  const waiting = () => JSON.parse(sql(`select public.account_photos('${a.id}')`)).uploading;
+  check('a save with no answer from Storage fails', hung.status >= 500 && (await total(a)) === 1, hung);
+  check('and account deletion would wait for the photo it may still leave', waiting() === true);
+  // Ten minutes later it can no longer arrive.
+  sql(`update public.trays set created_at = created_at - interval '11 minutes' where owner_id = '${a.id}' and not upload_settled`);
+  check('until it can no longer arrive', waiting() === false);
 
   // Past the cutoff
   sql(`update public.trays set saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where owner_id = '${a.id}'`);

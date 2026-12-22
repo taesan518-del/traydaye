@@ -29,11 +29,20 @@ function remove(entry: File | Directory): void {
   }
 }
 
-/** Removes every temporary copy, including any left by an app that was closed part-way. */
+/** Removes every temporary copy, including any left by an app that was closed part-way. Runs when the app
+ * starts, on sign-out and account deletion, and around every use of the picker. */
 export function clearTemporaryPhotos(uri?: string): void {
   if (uri) remove(new File(uri));
   remove(new Directory(Paths.cache, 'ImagePicker'));
   remove(new Directory(Paths.cache, 'ImageManipulator'));
+  try {
+    // On some iOS versions the picker writes straight into the cache folder.
+    for (const entry of new Directory(Paths.cache).list()) {
+      if (entry instanceof File && /\.(jpe?g|png|heic|heif|gif|webp|dng|tiff?)$/i.test(entry.uri)) remove(entry);
+    }
+  } catch {
+    // No cache folder yet.
+  }
 }
 
 /** Base64 JPEG, cropped to the middle square. Throws if the photo can't be used. */

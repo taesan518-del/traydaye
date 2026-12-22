@@ -2,8 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import NewTrayScreen from '../../../../app/(tabs)/log/new';
 import { saveTray } from '../api';
+import { choosePhoto } from '../photoLibrary';
+import { clearTemporaryPhotos } from '../preparePhoto';
 import { today } from '../dates';
-import { CHOOSE_CATEGORY, SAVE_REFUSED, SAVE_UNCONFIRMED } from '../messages';
+import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_REFUSED, SAVE_UNCONFIRMED } from '../messages';
 
 const mockDismissTo = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }) }));
@@ -28,6 +30,15 @@ async function open() {
 beforeEach(() => {
   save.mockReset();
   mockDismissTo.mockReset();
+});
+
+it('clears the picker’s files when the picker itself fails', async () => {
+  (choosePhoto as jest.Mock).mockRejectedValueOnce(new Error('no space'));
+  await render(<NewTrayScreen />);
+  (clearTemporaryPhotos as jest.Mock).mockClear();
+  await press('choose-photo');
+  expect(await screen.findByText(PHOTO_FAILED)).toBeTruthy();
+  expect(clearTemporaryPhotos).toHaveBeenCalled();
 });
 
 it('saves with today’s date and returns to the log', async () => {
@@ -67,4 +78,5 @@ it('lets the member change a tray that was refused', async () => {
   await press('choose-exam');
   await press('save-tray');
   expect(save.mock.calls[1][0]).toMatchObject({ category: 'exam' });
+  expect(save.mock.calls[1][0].saveKey).not.toBe(save.mock.calls[0][0].saveKey);
 });

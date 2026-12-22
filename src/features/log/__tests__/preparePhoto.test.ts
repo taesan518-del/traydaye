@@ -2,9 +2,10 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { preparePhoto } from '../preparePhoto';
+import { clearTemporaryPhotos, preparePhoto } from '../preparePhoto';
 
 const mockDeleted: string[] = [];
+let mockCache: string[] = [];
 jest.mock('expo-file-system', () => {
   class Entry {
     uri: string;
@@ -16,7 +17,13 @@ jest.mock('expo-file-system', () => {
       mockDeleted.push(this.uri);
     }
   }
-  return { File: Entry, Directory: Entry, Paths: { cache: 'cache' } };
+  class File extends Entry {}
+  class Directory extends Entry {
+    list() {
+      return mockCache.map((name) => new File(name));
+    }
+  }
+  return { File, Directory, Paths: { cache: 'cache' } };
 });
 
 const mockSave = jest.fn();
@@ -39,6 +46,7 @@ Buffer.from([0x04, 0x38, 0x04, 0x38]).copy(picture, picture.indexOf(size));
 beforeEach(() => {
   jest.clearAllMocks();
   mockDeleted.length = 0;
+  mockCache = [];
 });
 
 it('crops the middle square, resizes, strips and clears every temporary copy', async () => {
@@ -54,6 +62,12 @@ it('clears temporary copies when it fails too', async () => {
   mockSave.mockRejectedValue(new Error('disk full'));
   await expect(preparePhoto('file:///picked.jpg')).rejects.toThrow();
   expect(mockDeleted).toContain('file:///picked.jpg');
+});
+
+it('clears what an interrupted run left behind, and nothing else', () => {
+  mockCache = ['cache/A1.HEIC', 'cache/b2.jpg', 'cache/Cache.db'];
+  clearTemporaryPhotos();
+  expect(mockDeleted).toEqual(['cache/ImagePicker', 'cache/ImageManipulator', 'cache/A1.HEIC', 'cache/b2.jpg']);
 });
 
 it('refuses a photo the phone did not resize', async () => {

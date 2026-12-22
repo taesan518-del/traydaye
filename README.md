@@ -50,6 +50,6 @@ npm run lint
 npm test
 supabase test db
 maestro test e2e/        # needs the app installed on a booted iOS Simulator; see docs/reviews/slice-01.md
-node e2e/api/trays.mjs   # optional: saving, viewing and deleting trays against the local stack, about a minute
+node e2e/api/trays.mjs   # optional: saving, viewing and deleting trays against the local stack, about two minutes
 bash e2e/api/smoke.sh    # optional: API-level sign-up and deletion against the local stack
 ```

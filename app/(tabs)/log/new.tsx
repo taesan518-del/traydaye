@@ -25,7 +25,7 @@ import { colors, radius, spacing, type } from '@/theme';
 export default function NewTrayScreen() {
   const router = useRouter();
   const [today] = useState(currentDay);
-  const [saveKey] = useState(newSaveKey);
+  const [saveKey, setSaveKey] = useState(newSaveKey);
   const [photo, setPhoto] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(null);
   const [date, setDate] = useState(today);
@@ -62,6 +62,7 @@ export default function NewTrayScreen() {
       const uri = await choosePhoto();
       if (uri) setPhoto(await preparePhoto(uri));
     } catch {
+      clearTemporaryPhotos();
       setError(PHOTO_FAILED);
     } finally {
       setBusy(null);
@@ -83,6 +84,8 @@ export default function NewTrayScreen() {
         return;
       }
       setUnconfirmed(result === 'busy');
+      // Refused for good, so what is sent next is a new tray.
+      if (result === 'refused') setSaveKey(newSaveKey());
       setError(result === 'busy' ? SAVE_BUSY : SAVE_REFUSED);
     } catch {
       setUnconfirmed(true);

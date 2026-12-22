@@ -6,7 +6,7 @@ Branch `taesan518-del/slice/02a-private-log`. Built overnight on 23 Dec 2026 wit
 Each has a working choice in place that is easy to undo.
 
 1. **Photos disappear after 24 hours for now. Is that all right until the privacy check exists?** The privacy rules say a photo without a passed check gets no link and is deleted 24 hours after saving, "whether or not a worker ran". The check isn't built, so this applies to every photo. The log entry, its date and all totals stay, and the entry says "This photo couldn't be checked, so it was deleted. Your log entry is kept." I kept the rule because you asked me to leave out anything that conflicts with it. To keep test photos longer, change one interval in `finish_tray`, in a new migration.
-2. **Deleted photos rely on somebody using the app.** Deleting a tray or account removes its photos straight away. If that fails, or a photo passes its 24 hours, it is removed the next time any member opens a photo, saves or deletes. Until then nobody can see it. A scheduled job needs a secret on the hosted project, which I wasn't to touch. It is needed before launch.
+2. **Is it all right that deleting an account can, rarely, take up to ten minutes to confirm?** This happens only if file storage stopped answering while a photo was being uploaded, because that photo could still arrive. The account is locked straight away. The app says deletion isn't confirmed and offers Try again. If you never retry, the server finishes it within about an hour and a quarter.
 3. **The `log` analytics event isn't queued yet.** docs/analytics-events.md expects it from `save-tray`. You didn't list it for this slice, and nothing is sent anywhere yet. It must be added before 18 January, because week-4 retention is counted from it.
 4. **Weeks run Monday to Sunday.** Deleting the only tray in a week takes that week off "total weeks logged".
 5. **"Recent categories first" means the last three you used,** then the rest in your order.
@@ -14,10 +14,13 @@ Each has a working choice in place that is easy to undo.
 7. **You can't change a tray's category or date after saving.** Delete it and log it again. data-model.md allows a category change later.
 8. **I changed the docs to match:** your ten categories replace the six in data-model.md, and the photo now goes through our server function rather than straight to storage, so nothing unchecked is ever stored.
 
+9. **Pilot builds need one check** (Codex, can wait): a build is only free of the photo picker if `EXPO_PUBLIC_TEST_PHOTO_LIBRARY` isn't set when it is made. 02b should remove the picker.
+10. **The server checks a photo's structure, not that it can be drawn** (Codex, can wait). A damaged file sent by something other than our app could be saved as a tray with a blank photo, seen only by its sender. A full check needs an image decoder on the server.
+
 ## What changed
 - **First fixes** (`Forget the email hash…`): a send that Auth reports as failed now clears both places the hashed email was kept, including when the address turned out to be verified already. The Maestro typo flow erases until nothing of the typo is left. The invite-switching bug is untouched, as San asked. docs/spec.md has the sharing limits.
-- **Database** (`20261223000200_trays.sql`): `trays`, the private `tray-photos` bucket, `my_log` for the totals, and service-only operations for saving, deleting and purging.
-- **Edge Functions:** `save-tray`, `delete-tray` and `photo-urls`. `delete-account` now removes photos first.
+- **Database** (`20261223000200_trays.sql`, and `20261223000300_review_photo_cleanup.sql` after the first review): `trays`, the private `tray-photos` bucket, `my_log` for the totals, and service-only operations for saving, deleting and purging.
+- **Edge Functions:** `save-tray`, `delete-tray`, `photo-urls` and the scheduled `sweep-photos`. `delete-account` now removes photos first.
 - **App:** the Log tab (totals, month calendar, categories), Log a tray, a day's trays, and one tray with Delete. Styles are in `src/theme`.
 - **Photo library picker:** development builds, and builds made with `EXPO_PUBLIC_TEST_PHOTO_LIBRARY=on`. It is compiled out of any other build.
 
@@ -196,3 +199,15 @@ I kept the review read-only and made no workspace changes. The database and Stor
 
 Verdict: must fix 4
 <!-- codex-1 end -->
+
+### Replies to review 1 (Claude Code)
+All four must-fix findings were right, and all are fixed.
+
+1. **Late uploads · fixed.** My own test had seen an upload arrive 13 seconds after its timeout, but I had only covered the deleted-tray case. The upload is now cancelled at 30 seconds. An upload with no clear answer keeps a hidden record for ten minutes, and account deletion isn't confirmed while one exists. Tests: `19_photo_cleanup`, and `e2e/api/trays.mjs` with Storage frozen mid-upload. The ten minutes is a limit I chose, not a confirmation from Storage, which can't give one. The scheduled sweep would still remove anything later than that.
+2. **Cleanup with nobody using the app · fixed.** A database job runs every five minutes and calls the new `sweep-photos`, which works through every waiting batch. The functions register their own address, and the job makes a one-time token for each call, so there is no secret to set up. A stalled account is then removed by the existing job. Tests: `19_photo_cleanup`, and `trays.mjs`, which finishes an interrupted deletion using only the job's function.
+3. **Replay after deletion · fixed.** `private.deleted_saves` keeps the random key of each deleted save and nothing about the tray. Tests: save, delete, replay in both `19_photo_cleanup` and `trays.mjs`. An unfinished save can still be retried. I also found that a failed upload whose clean-up failed made its own retry look deleted; its key is now freed at once.
+4. **Leftover originals on the phone · fixed.** Temporary photos are now cleared when the app starts, when the session ends (sign-out or account deletion) and when the picker fails. Preparation in progress clears its own files when it stops. Tests: `signOutClearsPhotos`, `preparePhoto` and `NewTrayScreen`.
+7. **Photos past expiry in later batches · fixed.** Each photo now goes at its own time, whatever renewal is doing (`usePhotoLinks` test).
+8. **"Deleted" said too early · fixed.** It says "being deleted" until the server confirms.
+
+**5, 6 and 9 wait for San:** Questions 10, 9 and 3.

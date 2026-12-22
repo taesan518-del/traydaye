@@ -139,7 +139,7 @@ The status can never be set by writing it directly. There is no caption and no c
 San approved the ten categories on 23 Dec 2026. The rest follows the contract above, with these differences until later slices:
 - **`procedure_category`** is `exam`, `scale_clean`, `filling`, `endo`, `extraction`, `crown_bridge`, `denture`, `implant`, `kids` or `other`.
 - **`tray_date` (date)** is the calendar day in the member's own time zone, today or earlier. The calendar, weeks and yearly totals use it, not `saved_at`. It is a plain date, so travel never moves a tray to another day.
-- **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray.
+- **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray, and repeating one whose tray was deleted is refused.
 - **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and changing a category after saving.
 - **No privacy check exists yet**, so every saved tray stays `checking`. The cutoff applies as written: 24 hours after saving the photo gets no link and is deleted, and the log entry stays.
 - **Totals** come from `my_log(month)`, which runs as the caller under RLS. Weeks run Monday to Sunday. They are counted over all time and are never reset, but deleting the only tray in a week removes that week.
@@ -286,7 +286,7 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-These five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026.
+The first five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026. The last two came with slice 02a.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
 - None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
@@ -342,6 +342,25 @@ Reserves each invite email before Auth is asked to send it, so an address gets a
 | reserved_at | timestamptz | |
 
 - **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once.
+
+#### deleted_saves
+Remembers which saves were deleted, so a late copy of a save can't bring its tray back.
+
+| column | type | notes |
+|---|---|---|
+| owner_id | uuid FK auth.users, CASCADE | composite PK with save_key |
+| save_key | uuid | the random key of the deleted save; nothing about the tray |
+
+- **Kept:** until the account is deleted.
+
+#### photo_sweeper
+One row that lets the scheduled job call `sweep-photos`. It holds nothing about members.
+
+| column | type | notes |
+|---|---|---|
+| project_url | text | the project's own address, recorded by `save-tray` before any photo can exist |
+| token | uuid null | proves the call came from the job; works once |
+| token_expires_at | timestamptz null | two minutes after the token was made |
 
 ### Account and invite locking
 Current code only. The open sign-up slice keeps the three-step rule and replaces the invite rows of the table.
@@ -427,6 +446,8 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | issued_invite_codes | Invite check only | Trigger on a new invite | None | None |
 | account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
 | pending_signups | Sign-up and cleanup operations | Sign-up start | Sign-up start | Sign-up start, redemption, deletion service and cleanup; invite cascade |
+| deleted_saves | Save operation only | Tray deletion | None | Account cascade only |
+| photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
 | code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release and cleanup |
 
 `bite_counts`:
@@ -481,7 +502,8 @@ Reading and URLs:
 Deletion:
 - Only cleanup operations delete objects, through the Storage API, and the cleanup service may list keys within its scope to check its work.
 - See privacy-rules.md for the order of steps.
-- **Sweep (slice 02a).** `photos_to_purge` compares Storage with `trays` and lists every photo that nothing may keep: its tray is gone, being deleted or past its cutoff, its upload died, or its owner is being deleted. `save-tray`, `delete-tray`, `photo-urls` and `delete-account` run it after answering. It needs somebody to use the app, so a scheduled run is still required before launch.
+- **Sweep (slice 02a).** `photos_to_purge` compares Storage with `trays` and lists every photo that nothing may keep: its tray is gone, being deleted or past its cutoff, its upload died, or its owner is being deleted. `save-tray`, `delete-tray`, `photo-urls` and `delete-account` run it after answering. A database job also checks every five minutes and, if anything is waiting, calls `sweep-photos`, so nothing depends on somebody using the app.
+- **Late uploads.** `save-tray` cancels an upload after 30 seconds. If Storage gave no clear answer, the hidden row stays for ten minutes from the reservation (`upload_settled` = false), because the photo could still arrive. Account deletion isn't confirmed until then, and the sweep removes the photo if it does arrive.
 - The account cleanup job keeps a stalled account, frozen, until its photos are gone.
 
 ## Required pgTAP and integration tests

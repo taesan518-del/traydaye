@@ -1,7 +1,7 @@
 -- trays and tray-photos: only the owner reads their own saved trays, and no client writes anything.
 -- Friendships and blocks don't exist yet, so "stranger" stands for every other member here.
 begin;
-select plan(45);
+select plan(50);
 delete from auth.users;
 -- Local photos too, e.g. from Maestro runs. Rolled back like everything else.
 set local storage.allow_delete_query = 'true';
@@ -29,11 +29,18 @@ select is((select file_size_limit from storage.buckets where id = 'tray-photos')
 select is((select allowed_mime_types from storage.buckets where id = 'tray-photos'), array['image/jpeg'], 'photos are JPEG only');
 select is((select count(*)::int from pg_policies where schemaname = 'storage'), 0, 'no client has any storage policy');
 
+select ok(relrowsecurity
+    and not has_table_privilege('anon', oid, 'select, insert, update, delete')
+    and not has_table_privilege('authenticated', oid, 'select, insert, update, delete')
+    and not has_table_privilege('service_role', oid, 'select, insert, update, delete'), relname || ' is private')
+from pg_class where oid in ('private.deleted_saves'::regclass, 'private.photo_sweeper'::regclass);
+select ok(not has_function_privilege('authenticated', 'private.request_photo_sweep()', 'execute'), 'no member can start the scheduled sweep');
+
 -- Service-only operations.
 create temp table service_only (signature text);
 insert into service_only values
   ('public.reserve_tray(uuid, uuid, text, date)'), ('public.finish_tray(uuid, uuid)'),
-  ('public.abandon_tray(uuid)'), ('public.begin_tray_deletion(uuid, uuid)'), ('public.settle_trays()'),
+  ('public.abandon_tray(uuid, boolean)'), ('public.register_photo_sweeper(text)'), ('public.claim_photo_sweep(uuid)'), ('public.begin_tray_deletion(uuid, uuid)'), ('public.settle_trays()'),
   ('public.tray_exists(uuid)'), ('public.photos_to_purge(integer)'), ('public.account_photos(uuid)'),
   ('public.viewable_photos(uuid, uuid[])');
 select ok(not has_function_privilege('anon', signature, 'execute')

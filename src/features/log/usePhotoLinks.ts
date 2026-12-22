@@ -28,6 +28,18 @@ export function usePhotoLinks(ids: string): Links {
       let renew: ReturnType<typeof setTimeout> | undefined;
       let expire: ReturnType<typeof setTimeout> | undefined;
 
+      // Each photo goes when its own link runs out, whatever renewal is doing.
+      function dropWhenDue(shown: Links) {
+        clearTimeout(expire);
+        const ends = Object.values(shown).map((link) => link.expiresAt);
+        if (ends.length === 0) return;
+        expire = setTimeout(() => {
+          const left = live(shown, Date.now());
+          setLinks(left);
+          dropWhenDue(left);
+        }, Math.max(Math.min(...ends) - Date.now(), 0));
+      }
+
       async function load() {
         clearTimeout(renew);
         let wait = RETRY_MS;
@@ -35,12 +47,11 @@ export function usePhotoLinks(ids: string): Links {
           const next = await fetchPhotoLinks(ids.split(','));
           if (!active) return;
           setLinks(next);
+          dropWhenDue(next);
           const ends = Object.values(next).map((link) => link.expiresAt);
           if (ends.length === 0) return;
           const first = Math.min(...ends) - Date.now();
           wait = Math.max(first - RENEW_BEFORE_MS, RETRY_MS);
-          clearTimeout(expire);
-          expire = setTimeout(() => setLinks((shown) => live(shown, Date.now())), Math.max(first, 0));
         } catch {
           if (!active) return;
           setLinks((shown) => live(shown, Date.now()));

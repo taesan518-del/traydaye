@@ -44,6 +44,19 @@ it('takes the photo away when it cannot be renewed', async () => {
   expect(shown()).toBe('none');
 });
 
+it('takes each photo away at its own time while renewal hangs', async () => {
+  fetchLinks.mockResolvedValueOnce({
+    a: { uri: 'u', expiresAt: Date.now() + 60_000 },
+    b: { uri: 'v', expiresAt: Date.now() + 70_000 },
+  });
+  fetchLinks.mockReturnValue(new Promise(() => undefined));
+  await render(<Probe ids="a,b" />);
+  await wait(60_000);
+  expect(shown()).toBe('b');
+  await wait(10_000);
+  expect(shown()).toBe('none');
+});
+
 it('takes the photo away as soon as the server stops offering it', async () => {
   fetchLinks.mockResolvedValueOnce({ a: { uri: 'u', expiresAt: Date.now() + 60_000 } });
   fetchLinks.mockResolvedValue({});

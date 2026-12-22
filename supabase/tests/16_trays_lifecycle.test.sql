@@ -47,7 +47,7 @@ select is((select public.finish_tray(:'a', id) from t), true, 'with its photo it
 select is((select check_cutoff_at - saved_at from public.trays where id = (select id from t)), interval '24 hours', 'the 24-hour cutoff is set');
 select is(pg_temp.reserve('10'), (select jsonb_build_object('status', 'saved', 'tray_id', id) from t), 'repeating the save returns the same tray');
 select is((select count(*)::int from public.trays where saved_at is not null), 1, 'and adds nothing');
-select is((select public.abandon_tray(id) from t), false, 'a saved tray cannot be abandoned');
+select is((select public.abandon_tray(id, true) from t), false, 'a saved tray cannot be abandoned');
 select is((select status::text from public.trays where id = (select id from t)), 'checking', 'and stays saved');
 
 -- Half-finished uploads ----------------------------------------------------------------------------
@@ -62,9 +62,10 @@ select results_eq('select public.photos_to_purge(100)', $$select '00000000-0000-
 select public.settle_trays();
 select ok((select public.tray_exists(id) from dead), 'its row stays while the photo exists');
 select pg_temp.remove(id) from dead;
+update public.trays set created_at = now() - interval '11 minutes' where id = (select id from dead);
 select public.settle_trays();
 select ok(not (select public.tray_exists(id) from dead), 'and goes once it is gone');
-update public.trays set created_at = now() - interval '6 minutes' where id = (select id from again);
+update public.trays set created_at = now() - interval '11 minutes' where id = (select id from again);
 select public.photos_to_purge(100);
 select public.settle_trays();
 select ok(not (select public.tray_exists(id) from again), 'an abandoned reservation with no photo is removed');
