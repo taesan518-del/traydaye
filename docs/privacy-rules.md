@@ -150,7 +150,7 @@ The notice must describe:
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 
 What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, report data or free text.
-- One exception, approved by San on 22 Dec 2026: a Sentry crash report keeps its error message, after URLs, email addresses, tokens, invite codes and long numbers have been removed from it. Nothing else in the report is free text.
 - Turn off session replay and automatic payload capture.
-- Remove URLs, headers, breadcrumbs and attachments before sending a crash report.
+- A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
+- Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.
 - Don't claim a processing region or retention period for Gemini or Sentry until it has been verified.

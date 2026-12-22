@@ -1,111 +1,113 @@
 import type { ErrorEvent, Exception, StackFrame } from '@sentry/react-native';
 
-// docs/privacy-rules.md: nothing personal goes to Sentry. A crash report is rebuilt from an
-// allowlist (Codex finding 5): anything not named here is dropped, including request, user,
-// breadcrumbs, extra, tags, attachments, frame variables and source lines, and every context
-// except a few device and app fields. The only free text kept is the error message and
-// exception value, and those are scrubbed.
+// San, 22 Dec 2026: a crash report carries the error type, a fixed error code and code locations,
+// and no error message or other free text. docs/privacy-rules.md lists the same thing.
+//
+// Every event is rebuilt from scratch. A string gets in only if it is one of the fixed values
+// below or matches a strict machine format (a hex ID or a version number); numbers and booleans
+// are kept for code locations. Everything else is dropped, whatever field it was in.
 
-const ALPHABET = '2-9A-HJKMNP-Za-hjkmnp-z';
-// Any separator normalizeInviteCode strips: whitespace, ASCII and Unicode dashes.
-const SEPARATOR = '[\\s\\-\\u2010-\\u2015]*';
-
-const PATTERNS: [RegExp, string][] = [
-  [/\bhttps?:\/\/\S+/gi, '[url]'],
-  [/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]'],
-  [/\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[token]'],
-  // Invite codes in every spelling the app accepts: any case, with spaces or dashes anywhere.
-  [new RegExp(`(^|[^0-9A-Za-z])[${ALPHABET}](?:${SEPARATOR}[${ALPHABET}]){9}(?![0-9A-Za-z])`, 'g'), '$1[code]'],
-  // One-time codes and other long numbers.
-  [/\d{4,}/g, '[number]'],
-];
-
-export function scrubText(text: string): string {
-  return PATTERNS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
-}
-
-const CONTEXT_FIELDS: Record<string, readonly string[]> = {
-  os: ['name', 'version', 'build'],
-  device: ['family', 'model', 'simulator', 'arch'],
-  app: ['app_version', 'app_build'],
-  runtime: ['name', 'version'],
+/** Error types we recognise, each with its fixed code. `name` is writable, so others are unknown. */
+const ERROR_CODES: Record<string, string> = {
+  Error: 'APP_ERROR',
+  TypeError: 'APP_TYPE_ERROR',
+  RangeError: 'APP_RANGE_ERROR',
+  ReferenceError: 'APP_REFERENCE_ERROR',
+  SyntaxError: 'APP_SYNTAX_ERROR',
+  URIError: 'APP_URI_ERROR',
+  EvalError: 'APP_EVAL_ERROR',
+  AggregateError: 'APP_AGGREGATE_ERROR',
+  AbortError: 'NET_ABORTED',
+  AuthApiError: 'AUTH_API',
+  AuthRetryableFetchError: 'AUTH_NETWORK',
+  AuthSessionMissingError: 'AUTH_NO_SESSION',
+  AuthUnknownError: 'AUTH_UNKNOWN',
+  FunctionsFetchError: 'FUNCTION_NETWORK',
+  FunctionsHttpError: 'FUNCTION_HTTP',
+  FunctionsRelayError: 'FUNCTION_RELAY',
+  PostgrestError: 'DATABASE_API',
+  DeletionUnconfirmedError: 'DELETION_UNCONFIRMED',
 };
+const UNKNOWN_TYPE = 'UnknownError';
+const UNKNOWN_CODE = 'APP_UNKNOWN';
 
-type Plain = Record<string, unknown>;
+const LEVELS = ['fatal', 'error', 'warning', 'log', 'info', 'debug'];
+const PLATFORMS = ['javascript', 'node'];
+const ENVIRONMENTS = ['production', 'development'];
+// The app's own bundles. Any other file name could be a path with someone's name in it.
+const BUNDLES = ['main.jsbundle', 'index.android.bundle'];
+const OTHER_FILE = 'app:///other';
 
-function pick(source: unknown, fields: readonly string[]): Plain | undefined {
-  if (!source || typeof source !== 'object') return undefined;
-  const out: Plain = {};
-  for (const field of fields) {
-    const value = (source as Plain)[field];
-    // Primitives only: nested objects are never copied.
-    if (typeof value === 'string') out[field] = scrubText(value);
-    else if (typeof value === 'number' || typeof value === 'boolean') out[field] = value;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
+const EVENT_ID = /^[0-9a-f]{32}$/;
+const DEBUG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const RELEASE = /^com\.traydaye\.app@\d{1,3}\.\d{1,3}\.\d{1,3}(\+\d{1,6})?$/;
+const DIST = /^\d{1,6}$/;
+
+const oneOf = <T>(value: T, allowed: readonly string[]): T | undefined =>
+  typeof value === 'string' && allowed.includes(value) ? value : undefined;
+const matching = (value: unknown, format: RegExp): string | undefined =>
+  typeof value === 'string' && format.test(value) ? value : undefined;
+const number = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+function errorType(type: unknown): string {
+  return typeof type === 'string' && Object.hasOwn(ERROR_CODES, type) ? type : UNKNOWN_TYPE;
 }
 
-function scrubContexts(contexts: ErrorEvent['contexts']): ErrorEvent['contexts'] {
-  if (!contexts) return undefined;
-  const out: Plain = {};
-  for (const [name, fields] of Object.entries(CONTEXT_FIELDS)) {
-    const kept = pick(contexts[name], fields);
-    if (kept) out[name] = kept;
-  }
-  return Object.keys(out).length > 0 ? (out as ErrorEvent['contexts']) : undefined;
+function bundleFile(filename: unknown): string {
+  const name = typeof filename === 'string' ? filename.split('/').pop() : undefined;
+  return name !== undefined && BUNDLES.includes(name) ? `app:///${name}` : OTHER_FILE;
 }
 
-function scrubFrame(frame: StackFrame): StackFrame {
-  return pick(frame, ['filename', 'function', 'module', 'lineno', 'colno', 'in_app', 'instruction_addr', 'platform']) ?? {};
+/** Drops keys whose value was refused, so nothing is sent as null. */
+function compact<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
-function scrubException(value: Exception): Exception {
-  const out: Exception = {};
-  if (typeof value.type === 'string') out.type = scrubText(value.type);
-  if (typeof value.value === 'string') out.value = scrubText(value.value);
-  const mechanism = pick(value.mechanism, ['type', 'handled', 'synthetic']);
-  if (mechanism) out.mechanism = mechanism as unknown as Exception['mechanism'];
-  if (value.stacktrace?.frames) out.stacktrace = { frames: value.stacktrace.frames.map(scrubFrame) };
-  return out;
+// Function names are left out: Sentry finds them from the location and our source map.
+function location(frame: StackFrame): StackFrame {
+  return compact({
+    filename: bundleFile(frame.filename),
+    lineno: number(frame.lineno),
+    colno: number(frame.colno),
+    in_app: typeof frame.in_app === 'boolean' ? frame.in_app : undefined,
+  });
 }
 
-const TOP_LEVEL_FIELDS = [
-  'event_id',
-  'timestamp',
-  'start_timestamp',
-  'level',
-  'platform',
-  'logger',
-  'release',
-  'dist',
-  'environment',
-] as const;
+function exception(value: Exception): Exception {
+  const frames = value.stacktrace?.frames;
+  return compact({
+    type: errorType(value.type),
+    stacktrace: frames ? { frames: frames.map(location) } : undefined,
+  });
+}
+
+/** Links bundle locations to our source maps. */
+function sourceMaps(event: ErrorEvent): ErrorEvent['debug_meta'] {
+  const images = (event.debug_meta?.images ?? []).flatMap((image) => {
+    if (image.type !== 'sourcemap') return [];
+    const debugId = matching(image.debug_id, DEBUG_ID);
+    return debugId ? [{ type: 'sourcemap' as const, code_file: bundleFile(image.code_file), debug_id: debugId }] : [];
+  });
+  return images.length > 0 ? { images } : undefined;
+}
 
 export function scrubEvent(event: ErrorEvent): ErrorEvent {
-  const scrubbed: ErrorEvent = { type: event.type };
-  for (const field of TOP_LEVEL_FIELDS) {
-    const value = event[field];
-    if (value !== undefined) (scrubbed as unknown as Plain)[field] = value;
-  }
-  // The SDK's own name and version, needed to process the report.
-  const sdk = pick(event.sdk, ['name', 'version']);
-  if (sdk) scrubbed.sdk = sdk as ErrorEvent['sdk'];
-  // Binary image identifiers and addresses, needed to symbolicate native frames. File paths are
-  // dropped, because on a simulator or a Mac they can contain a user name.
-  if (event.debug_meta?.images) {
-    scrubbed.debug_meta = {
-      images: event.debug_meta.images.map(
-        (image) =>
-          pick(image, ['type', 'debug_id', 'code_id', 'image_addr', 'image_size', 'arch', 'uuid']) ?? {},
-      ) as unknown as NonNullable<ErrorEvent['debug_meta']>['images'],
-    };
-  }
-  if (typeof event.message === 'string') scrubbed.message = scrubText(event.message);
-  if (event.exception?.values) {
-    scrubbed.exception = { values: event.exception.values.map(scrubException) };
-  }
-  const contexts = scrubContexts(event.contexts);
-  if (contexts) scrubbed.contexts = contexts;
-  scrubbed.breadcrumbs = [];
-  return scrubbed;
+  const values = event.exception?.values?.map(exception);
+  // Sentry lists the error that was thrown last, after the errors that caused it.
+  const thrown = values?.[values.length - 1]?.type;
+  return compact<ErrorEvent>({
+    type: undefined,
+    // The fixed error code. Never the original message.
+    message: (thrown !== undefined && ERROR_CODES[thrown]) || UNKNOWN_CODE,
+    exception: values ? { values } : undefined,
+    event_id: matching(event.event_id, EVENT_ID),
+    timestamp: number(event.timestamp),
+    level: oneOf(event.level, LEVELS),
+    platform: oneOf(event.platform, PLATFORMS),
+    environment: oneOf(event.environment, ENVIRONMENTS),
+    release: matching(event.release, RELEASE),
+    dist: matching(event.dist, DIST),
+    debug_meta: sourceMaps(event),
+  });
 }

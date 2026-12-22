@@ -1,136 +1,93 @@
 import type { ErrorEvent } from '@sentry/react-native';
 
-import { scrubEvent, scrubText } from '../sentryScrub';
+import { scrubEvent } from '../sentryScrub';
 
-describe('scrubText', () => {
-  it('removes URLs, email addresses, JWTs and long digit runs', () => {
-    expect(scrubText('fetch https://abc.supabase.co/rest/v1/profiles?id=eq.1 failed')).toBe(
-      'fetch [url] failed',
-    );
-    expect(scrubText('no user sam.lee@example.com')).toBe('no user [email]');
-    expect(scrubText('token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl bad')).toBe('token [token] bad');
-    expect(scrubText('code 123456 wrong')).toBe('code [number] wrong');
-  });
+// Codex re-review, finding 5, and San's decision: no message or other free text in any form.
+const PERSONAL = [
+  'Priya',
+  'display_name=Priya',
+  'priya@example.test',
+  'email=priya%40example.test',
+  'ABCDEFGHJK',
+  'invite=ABCDE%2DFGHJK',
+  '123456',
+];
+const BLOB = PERSONAL.join(' ');
 
-  it('removes invite codes', () => {
-    expect(scrubText('invite ABCDE23456 refused')).toBe('invite [code] refused');
-    expect(scrubText('invite ABCDE-23456 refused')).toBe('invite [code] refused');
+it.each(PERSONAL)('drops %s from the message and the exception value', (text) => {
+  const scrubbed = scrubEvent({
+    type: undefined,
+    message: `failed for ${text}`,
+    exception: { values: [{ type: 'TypeError', value: `failed for ${text}` }] },
   });
-
-  it('keeps ordinary text', () => {
-    expect(scrubText('Cannot read property x of undefined')).toBe('Cannot read property x of undefined');
-  });
+  expect(scrubbed).toEqual({ message: 'APP_TYPE_ERROR', exception: { values: [{ type: 'TypeError' }] } });
 });
 
-describe('scrubEvent', () => {
-  it('drops request, user, breadcrumbs, extra and tags, and scrubs messages', () => {
-    const event = {
-      type: undefined,
-      message: 'failed for sam@example.com',
-      request: { url: 'https://example.com', headers: { Authorization: 'Bearer x' } },
-      user: { id: 'u1', email: 'sam@example.com', ip_address: '1.2.3.4' },
-      breadcrumbs: [{ message: 'navigated to /me' }],
-      extra: { body: 'secret' },
-      tags: { screen: 'me' },
-      exception: {
-        values: [{ type: 'Error', value: 'GET https://x.supabase.co/auth/v1/user 401' }],
-      },
-    } as ErrorEvent;
-
-    const scrubbed = scrubEvent(event);
-
-    expect(scrubbed.message).toBe('failed for [email]');
-    expect(scrubbed.request).toBeUndefined();
-    expect(scrubbed.user).toBeUndefined();
-    expect(scrubbed.breadcrumbs).toEqual([]);
-    expect(scrubbed.extra).toBeUndefined();
-    expect(scrubbed.tags).toBeUndefined();
-    expect(scrubbed.exception?.values?.[0]?.value).toBe('GET [url] 401');
-    expect(scrubbed.exception?.values?.[0]?.type).toBe('Error');
-  });
-});
-
-// Codex finding 5: only allowlisted diagnostic fields leave the device.
-describe('scrubEvent allowlist', () => {
-  it('keeps only allowlisted fields, contexts and frame details', () => {
-    const event = {
-      type: undefined,
-      event_id: 'abc123',
-      level: 'error',
-      platform: 'javascript',
-      release: 'com.traydaye.app@1.0.0',
-      environment: 'production',
-      fingerprint: ['sam@example.com'],
-      server_name: 'sams-iphone',
-      modules: { secret: '1' },
-      contexts: {
-        os: { name: 'iOS', version: '27.3', kernel_version: 'sam-kernel' },
-        device: { family: 'iOS', model: 'iPhone18,1', name: "Sam's iPhone" },
-        app: { app_version: '1.0.0', app_build: '1', device_app_hash: 'hash' },
-        signup: { email: 'sam@example.com' },
-        state: { pendingInvite: { code: 'ABCDE23456' } },
-      },
-      exception: {
-        values: [
-          {
-            type: 'TypeError',
-            value: 'x is undefined',
-            mechanism: { type: 'onerror', handled: false, data: { url: 'https://x.test' } },
-            stacktrace: {
-              frames: [
-                {
-                  filename: 'app:///main.jsbundle',
-                  function: 'onContinue',
-                  lineno: 10,
-                  colno: 4,
-                  in_app: true,
-                  vars: { email: 'sam@example.com' },
-                  context_line: 'const code = "ABCDE23456"',
-                },
-              ],
-            },
-          },
-        ],
-      },
-    } as unknown as ErrorEvent;
-
-    const scrubbed = scrubEvent(event);
-    const text = JSON.stringify(scrubbed);
-
-    expect(text).not.toContain('sam@example.com');
-    expect(text).not.toContain('ABCDE23456');
-    expect(text).not.toContain("Sam's iPhone");
-    expect(text).not.toContain('sams-iphone');
-    expect(text).not.toContain('sam-kernel');
-    expect(text).not.toContain('https://x.test');
-    expect(scrubbed.contexts).toEqual({
-      os: { name: 'iOS', version: '27.3' },
-      device: { family: 'iOS', model: 'iPhone18,1' },
-      app: { app_version: '1.0.0', app_build: '1' },
-    });
-    expect(scrubbed.exception?.values?.[0]).toEqual({
-      type: 'TypeError',
-      value: 'x is undefined',
-      mechanism: { type: 'onerror', handled: false },
-      stacktrace: {
-        frames: [{ filename: 'app:///main.jsbundle', function: 'onContinue', lineno: 10, colno: 4, in_app: true }],
-      },
-    });
-    expect(scrubbed.event_id).toBe('abc123');
-    expect(scrubbed.release).toBe('com.traydaye.app@1.0.0');
-  });
-});
-
-describe('scrubText invite codes in every accepted spelling', () => {
-  it.each(['abcde23456', 'ABCDE 23456', 'abcde – 23456', 'AB CD E2 34 56', 'abcde\u201023456'])(
-    'removes %s',
-    (code) => {
-      expect(scrubText(`invite ${code} refused`)).toBe('invite [code] refused');
+it('keeps the error type, a fixed code and code locations', () => {
+  const scrubbed = scrubEvent({
+    type: undefined,
+    event_id: 'a'.repeat(32),
+    timestamp: 1,
+    level: 'error',
+    platform: 'javascript',
+    environment: 'production',
+    release: 'com.traydaye.app@1.0.0',
+    dist: '1',
+    debug_meta: {
+      images: [{ type: 'sourcemap', code_file: 'app:///main.jsbundle', debug_id: '00000000-0000-4000-8000-000000000001' }],
     },
-  );
-
-  it('keeps ordinary error text that is not a code', () => {
-    expect(scrubText('Network request failed')).toBe('Network request failed');
-    expect(scrubText('undefined is not a function')).toBe('undefined is not a function');
+    exception: {
+      values: [
+        {
+          type: 'AuthApiError',
+          value: BLOB,
+          stacktrace: { frames: [{ filename: 'app:///main.jsbundle', function: 'onJoin', lineno: 1, colno: 42, in_app: true }] },
+        },
+      ],
+    },
   });
+  expect(scrubbed).toEqual({
+    message: 'AUTH_API',
+    event_id: 'a'.repeat(32),
+    timestamp: 1,
+    level: 'error',
+    platform: 'javascript',
+    environment: 'production',
+    release: 'com.traydaye.app@1.0.0',
+    dist: '1',
+    debug_meta: {
+      images: [{ type: 'sourcemap', code_file: 'app:///main.jsbundle', debug_id: '00000000-0000-4000-8000-000000000001' }],
+    },
+    exception: {
+      values: [
+        { type: 'AuthApiError', stacktrace: { frames: [{ filename: 'app:///main.jsbundle', lineno: 1, colno: 42, in_app: true }] } },
+      ],
+    },
+  });
+});
+
+it('lets no field carry free text, whatever is put in it', () => {
+  const frame = {
+    filename: `/Users/Priya/${BLOB}`, function: BLOB, module: BLOB, lineno: BLOB, colno: BLOB, in_app: BLOB,
+    abs_path: BLOB, context_line: BLOB, pre_context: [BLOB], vars: { a: BLOB }, platform: BLOB, instruction_addr: BLOB,
+  };
+  const fields = [
+    'event_id', 'timestamp', 'start_timestamp', 'level', 'platform', 'logger', 'server_name', 'release', 'dist',
+    'environment', 'message', 'type', 'transaction', 'fingerprint', 'user', 'request', 'contexts', 'tags', 'extra',
+    'breadcrumbs', 'modules', 'sdk', 'logentry', 'threads', 'spans', 'measurements', 'sdkProcessingMetadata', 'anything_new',
+  ];
+  const event = Object.fromEntries(fields.map((field) => [field, BLOB]));
+  const scrubbed = scrubEvent({
+    ...event,
+    exception: { values: [{ type: BLOB, value: BLOB, module: BLOB, mechanism: { type: BLOB, data: { a: BLOB } }, stacktrace: { frames: [frame] } }] },
+    debug_meta: { images: [{ type: 'sourcemap', code_file: `/Users/Priya/a`, debug_id: BLOB }, { type: BLOB, debug_id: BLOB }] },
+  } as unknown as ErrorEvent);
+  expect(scrubbed).toEqual({
+    message: 'APP_UNKNOWN',
+    exception: { values: [{ type: 'UnknownError', stacktrace: { frames: [{ filename: 'app:///other' }] } }] },
+  });
+});
+
+it('does not mistake inherited property names for known error types', () => {
+  expect(scrubEvent({ type: undefined, exception: { values: [{ type: 'constructor' }] } }).message).toBe('APP_UNKNOWN');
 });
