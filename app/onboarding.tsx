@@ -32,6 +32,10 @@ export default function OnboardingScreen() {
         if (!active) return;
         if (result.status === 'valid') {
           setPreview({ code, displayName: result.displayName });
+        } else if (result.status === 'account_deleting') {
+          // Deletion started elsewhere: reload, which moves the app to the deleting screen.
+          setPendingInvite(null);
+          void refreshProfile();
         } else {
           setError(result.status === 'rate_limited' ? RATE_LIMITED_MESSAGE : INVALID_INVITE_MESSAGE);
           setPendingInvite(null);
@@ -45,7 +49,7 @@ export default function OnboardingScreen() {
     return () => {
       active = false;
     };
-  }, [code, setPendingInvite]);
+  }, [code, setPendingInvite, refreshProfile]);
 
   const displayName = preview && preview.code === code ? preview.displayName : null;
 
@@ -145,7 +149,8 @@ function ProfileForm({
     setError(null);
     try {
       const result = await completeRedemption(code);
-      if (result === 'redeemed' || result === 'already_member') {
+      if (result === 'redeemed' || result === 'already_member' || result === 'account_deleting') {
+        // For account_deleting, the reload moves the app to the deleting screen.
         await onJoined();
       } else if (result === 'invalid_invite') {
         onInvalid();

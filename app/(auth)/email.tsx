@@ -45,7 +45,8 @@ export default function EmailScreen() {
         }
       } else if (pendingInvite) {
         const result = await startSignUp(pendingInvite.code, email);
-        if (result !== 'valid') {
+        // recently_sent: a code for this email went out under a minute ago; it still works.
+        if (result !== 'sent' && result !== 'recently_sent') {
           setError(result === 'rate_limited' ? RATE_LIMITED_MESSAGE : USED_INVITE_MESSAGE);
           return;
         }

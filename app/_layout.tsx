@@ -33,6 +33,9 @@ function RootNavigator() {
       <Stack.Protected guard={stage === 'member'}>
         <Stack.Screen name="(tabs)" />
       </Stack.Protected>
+      <Stack.Protected guard={stage === 'deleting'}>
+        <Stack.Screen name="deleting" />
+      </Stack.Protected>
     </Stack>
   );
 }

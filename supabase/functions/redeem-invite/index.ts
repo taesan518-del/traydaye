@@ -4,14 +4,19 @@ import { admin, callerFrom, clientKey, json, logFailure, readBody } from '../_sh
 //
 // Actions:
 //   check    (signed out)  { code }          -> { status: valid | invalid_invite }
-//   start    (signed out)  { code, email }   -> { status: started | invalid_invite }
-//            Creates the Auth user for the email if it doesn't exist yet (idempotent). The app then
-//            asks Auth to email a one-time code, and only that code gives a session. The user has
-//            no access to pilot data until `complete`; Auth users that never complete are removed
-//            after an hour.
-//   preview  (signed in)   { code }          -> { status: valid | invalid_invite, display_name? }
+//   start    (signed out)  { code, email }
+//            -> { status: started, email: sent | recently_sent | client } | { status: invalid_invite }
+//            A new email becomes an unconfirmed, invited Auth user, and Auth's invite email carries
+//            the one-time code. Entering that code is what confirms the email (Codex finding 4).
+//            Each invite holds at most one unconfirmed user, and a repeat start sends at most one
+//            email a minute. `client` means the email already has a confirmed account, so the app
+//            asks Auth for the normal sign-in code. Users that never join are removed after an hour.
+//   preview  (signed in)   { code }
+//            -> { status: valid, display_name } | { status: invalid_invite | account_deleting }
 //   complete (signed in)   { code, app_version, platform }
-//            -> { status: redeemed | already_member | invalid_invite | email_unverified | invalid_client }
+//            -> { status: redeemed | already_member | invalid_invite | email_unverified
+//                         | invalid_client | account_deleting }
+//            A frozen account never gets a display name back (Codex finding 1).
 //            Consumes the invite and creates the profile and sign_up event in one transaction.
 //
 // Missing, used and expired codes all give invalid_invite.
@@ -24,7 +29,11 @@ const MAX_CODE_LENGTH = 32;
 const MAX_EMAIL_LENGTH = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Check = { status: 'valid'; display_name: string } | { status: 'invalid_invite' | 'rate_limited' };
+type Check =
+  | { status: 'valid'; display_name: string }
+  | { status: 'invalid_invite' | 'rate_limited' | 'account_deleting' };
+
+type Prepared = { status: 'ok'; send: 'invite' | 'client' | 'none' } | { status: 'invalid_invite' };
 
 async function checkInvite(key: string, code: string): Promise<Check> {
   const { data, error } = await admin.rpc('check_invite', { p_client_key: key, p_code: code });
@@ -63,22 +72,47 @@ Deno.serve(async (req) => {
         if (check.status === 'rate_limited') return rateLimited();
         if (check.status !== 'valid') return json(200, { status: 'invalid_invite' });
 
-        // Created as confirmed because public sign-up is off, and Auth won't email a code to an
-        // unconfirmed user then. Nobody has a password, so the only way to get a session for this
-        // user is the emailed one-time code: holding a session still proves the email.
-        const { error } = await admin.auth.admin.createUser({ email, email_confirm: true });
-        // An existing user is fine: the same answer either way, so this doesn't reveal accounts.
-        if (error && error.code !== 'email_exists') {
-          logFailure('create_user', error);
+        const { data: prepared, error: prepareError } = await admin.rpc('prepare_signup', {
+          p_client_key: key,
+          p_code: code,
+          p_email: email,
+        });
+        if (prepareError) throw prepareError;
+        const plan = prepared as Prepared;
+        if (plan.status !== 'ok') return json(200, { status: 'invalid_invite' });
+        if (plan.send === 'client') return json(200, { status: 'started', email: 'client' });
+        if (plan.send === 'none') return json(200, { status: 'started', email: 'recently_sent' });
+
+        // The user stays unconfirmed until they enter the code from this email.
+        const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
+        if (inviteError?.code === 'email_exists') {
+          // Confirmed between prepare_signup and here.
+          return json(200, { status: 'started', email: 'client' });
+        }
+        if (inviteError || !invited.user) {
+          logFailure('invite_user', inviteError);
           return json(500, { error: 'server_error' });
         }
-        return json(200, { status: 'started' });
+        const { data: bound, error: bindError } = await admin.rpc('bind_signup', {
+          p_client_key: key,
+          p_code: code,
+          p_user_id: invited.user.id,
+        });
+        if (bindError) throw bindError;
+        if ((bound as { status: string }).status !== 'ok') return json(200, { status: 'invalid_invite' });
+        return json(200, { status: 'started', email: 'sent' });
       }
 
       case 'preview': {
         const caller = await callerFrom(req);
         if (!caller) return json(401, { error: 'unauthorized' });
-        const check = await checkInvite(key, code);
+        const { data, error } = await admin.rpc('preview_invite_for', {
+          p_client_key: key,
+          p_user_id: caller.id,
+          p_code: code,
+        });
+        if (error) throw error;
+        const check = data as Check;
         if (check.status === 'rate_limited') return rateLimited();
         return json(200, check);
       }

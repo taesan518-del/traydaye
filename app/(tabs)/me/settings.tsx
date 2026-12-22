@@ -3,22 +3,24 @@ import { Alert } from 'react-native';
 
 import { deleteAccount } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/AuthProvider';
-import { NETWORK_MESSAGE } from '@/features/auth/messages';
+import { DELETE_UNCONFIRMED_MESSAGE } from '@/features/auth/messages';
 import { Body, Button, ErrorText, Screen } from '@/lib/ui';
 
 export default function SettingsScreen() {
   const { signOut } = useAuth();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
 
   async function onDelete() {
     setBusy(true);
-    setError(null);
+    setUnconfirmed(false);
     try {
-      // Signing out afterwards returns the app to the invite screen.
+      // Resolves only once the server confirms the account is gone; it then signs out, which
+      // returns the app to the invite screen.
       await deleteAccount();
     } catch {
-      setError(NETWORK_MESSAGE);
+      // Any other outcome, including a 401, means deletion is unconfirmed.
+      setUnconfirmed(true);
       setBusy(false);
     }
   }
@@ -38,8 +40,22 @@ export default function SettingsScreen() {
     <Screen testID="settings-screen" underHeader>
       <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
       <Body>Deleting your account removes your profile and signs you out on every device.</Body>
-      <ErrorText testID="delete-error">{error}</ErrorText>
-      <Button title="Delete account" kind="danger" testID="delete-account" busy={busy} onPress={confirmDelete} />
+      <ErrorText testID="delete-error">{unconfirmed ? DELETE_UNCONFIRMED_MESSAGE : null}</ErrorText>
+      <Button
+        title={unconfirmed ? 'Try deleting again' : 'Delete account'}
+        kind="danger"
+        testID="delete-account"
+        busy={busy}
+        onPress={confirmDelete}
+      />
+      {unconfirmed ? (
+        <Button
+          title="Sign in again"
+          kind="secondary"
+          testID="delete-sign-in-again"
+          onPress={() => void signOut()}
+        />
+      ) : null}
     </Screen>
   );
 }

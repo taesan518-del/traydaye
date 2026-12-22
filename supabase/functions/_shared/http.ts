@@ -22,10 +22,16 @@ export function json(status: number, body: Record<string, unknown>): Response {
   });
 }
 
-/** The caller, from their verified access token. Self is always taken from here, never from the body. */
-export async function callerFrom(req: Request): Promise<User | null> {
+/** The bearer token from the Authorization header, if any. */
+export function bearerToken(req: Request): string | null {
   const header = req.headers.get('Authorization') ?? '';
   const token = header.startsWith('Bearer ') ? header.slice('Bearer '.length) : '';
+  return token || null;
+}
+
+/** The caller, from their verified access token. Self is always taken from here, never from the body. */
+export async function callerFrom(req: Request): Promise<User | null> {
+  const token = bearerToken(req);
   if (!token) return null;
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data.user) return null;

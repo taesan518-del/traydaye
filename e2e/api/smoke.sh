@@ -41,11 +41,24 @@ post() {
     -H 'Content-Type: application/json' -d "$body"
 }
 
+expect_not() { # name unexpected actual
+  if [[ "$3" != *"$2"* ]]; then
+    echo "ok   - $1"
+  else
+    echo "FAIL - $1: did not expect $2, got $3"
+    FAILURES=$((FAILURES + 1))
+  fi
+}
+
 get() { # PATH TOKEN
   curl -s "$URL$1" -H "apikey: $KEY" -H "Authorization: Bearer $2"
 }
 
 sql() { docker exec "$DB" psql -U postgres -Atc "$1"; }
+
+email_count() { # EMAIL
+  curl -s "$MAILPIT/api/v1/search?query=to:$1" | python3 -c 'import sys,json;print(json.load(sys.stdin)["messages_count"])'
+}
 
 latest_otp() { # EMAIL
   local id
@@ -70,20 +83,31 @@ expect "a valid code is accepted with a dash and in lower case" '"valid"' \
   "$(post $R "$KEY" '{"action":"check","code":"%s"}' "$DASHED")"
 expect "start refuses an unknown code" '"invalid_invite"' \
   "$(post $R "$KEY" '{"action":"start","code":"ZZZZZ99999","email":"%s"}' "$EMAIL")"
-expect "start registers the email" '"started"' \
+expect "start sends the new email an invite code" '"email":"sent"' \
   "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE" "$EMAIL")"
-expect "start is idempotent" '"started"' \
+expect "the new user stays unconfirmed until the code is entered" '1' \
+  "$(sql "select count(*) from auth.users where email = '$EMAIL' and email_confirmed_at is null")"
+sleep 1
+expect "exactly one email was sent" '1' "$(email_count "$EMAIL")"
+expect "a repeat start within a minute sends nothing new" '"email":"recently_sent"' \
   "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE" "$EMAIL")"
+sleep 1
+expect "still exactly one email" '1' "$(email_count "$EMAIL")"
 expect "Auth never signs up an unknown email" 'Signups not allowed' \
   "$(post /auth/v1/otp "$KEY" '{"email":"nobody-smoke@example.test","create_user":true}')"
-expect "Auth sends a code to the registered email" '{}' \
+expect "Auth won't send a sign-in code to an unverified email" 'signup_disabled' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
-sleep 1
 OTP=$(latest_otp "$EMAIL")
 expect "a wrong code is refused" 'otp_expired' \
   "$(post /auth/v1/verify "$KEY" '{"email":"%s","token":"000000","type":"email"}' "$EMAIL")"
 TOKEN=$(post /auth/v1/verify "$KEY" '{"email":"%s","token":"%s","type":"email"}' "$EMAIL" "$OTP" \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+expect "entering the code confirms the email" '1' \
+  "$(sql "select count(*) from auth.users where email = '$EMAIL' and email_confirmed_at is not null")"
+expect "start for a confirmed email leaves the normal sign-in code to the app" '"email":"client"' \
+  "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE" "$EMAIL")"
+expect "and Auth sends it" '{}' \
+  "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
 
 expect "no profile before redemption" '[]' "$(get '/rest/v1/profiles?select=id' "$TOKEN")"
 expect "preview needs a session" '"unauthorized"' \
@@ -116,9 +140,48 @@ expect "delete-account needs a session" '"unauthorized"' "$(post /functions/v1/d
 expect "delete-account deletes" '"deleted"' "$(post /functions/v1/delete-account "$TOKEN" '{}')"
 expect "the old token reads nothing" '[]' "$(get '/rest/v1/profiles?select=id' "$TOKEN")"
 expect "the Auth user is gone" '0' "$(sql "select count(*) from auth.users where email = '$EMAIL'")"
+expect "a retry with the old token is confirmed as deleted, not refused" '"deleted"' \
+  "$(post /functions/v1/delete-account "$TOKEN" '{}')"
+
 expect "the used invite is gone" '0' "$(sql "select count(*) from public.cohort_invites where code = '$CODE'")"
 expect "signing in again finds no account" 'otp_disabled' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
+
+# One invite holds one unconfirmed user (Codex finding 4) ------------------------------------
+sql "delete from private.invite_failures" >/dev/null
+CODE3=$(sql "select private.issue_invite('Lee', now() + interval '1 hour')")
+EMAIL_A="smokea$(date +%s)$RANDOM@example.test"
+EMAIL_B="smokeb$(date +%s)$RANDOM@example.test"
+post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE3" "$EMAIL_A" >/dev/null
+expect "switching to another email sends that email a code" '"email":"sent"' \
+  "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE3" "$EMAIL_B")"
+expect "the first, unverified user is removed" '0' "$(sql "select count(*) from auth.users where email = '$EMAIL_A'")"
+expect "switching email counts as one failed attempt" '1' "$(sql "select count(*) from private.invite_failures")"
+sleep 1
+TOKEN_B=$(post /auth/v1/verify "$KEY" '{"email":"%s","token":"%s","type":"email"}' "$EMAIL_B" "$(latest_otp "$EMAIL_B")" \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+
+# A deletion whose Auth removal failed after the freeze (Codex findings 2 and 3) -------------
+sql "select public.begin_account_deletion(id) from auth.users where email = '$EMAIL_B'" >/dev/null
+expect "the freeze revokes the session" 'session_not_found' "$(get /auth/v1/user "$TOKEN_B")"
+expect_not "a frozen account's preview reveals no name" 'Lee' \
+  "$(post $R "$TOKEN_B" '{"action":"preview","code":"%s"}' "$CODE3")"
+expect "the app can finish the deletion with its old token" '"deleted"' \
+  "$(post /functions/v1/delete-account "$TOKEN_B" '{}')"
+expect "the stalled account is gone" '0' "$(sql "select count(*) from auth.users where email = '$EMAIL_B'")"
+FORGED=$(python3 - <<'PY'
+import base64, hashlib, hmac, json, time, uuid
+b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b'=').decode()
+head = b({"alg": "HS256", "typ": "JWT"})
+body = b({"sub": str(uuid.uuid4()), "role": "authenticated", "aud": "authenticated", "exp": int(time.time()) + 3600})
+sig = base64.urlsafe_b64encode(hmac.new(b'not-the-project-secret-not-the-project-secret', f"{head}.{body}".encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+print(f"{head}.{body}.{sig}")
+PY
+)
+expect "the gateway refuses a forged token before delete-account runs" '401' \
+  "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$FN/delete-account" -H "apikey: $KEY" \
+     -H "Authorization: Bearer $FORGED" -H 'Content-Type: application/json' -d '{}')"
+sql "delete from public.cohort_invites where code = '$CODE3'" >/dev/null
 
 # Rate limit: 30 failed guesses per client per 15 minutes -----------------------------------
 sql "delete from private.invite_failures" >/dev/null

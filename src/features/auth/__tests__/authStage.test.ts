@@ -18,6 +18,11 @@ describe('authStage', () => {
     expect(authStage({ sessionLoaded: true, hasSession: true, profile: 'none' })).toBe('needs_invite');
   });
 
+  it('holds an account that is being deleted on its own screen (Codex finding 3)', () => {
+    expect(authStage({ sessionLoaded: true, hasSession: true, profile: 'deleting' })).toBe('deleting');
+    expect(authStage({ sessionLoaded: true, hasSession: false, profile: 'deleting' })).toBe('signed_out');
+  });
+
   it('lets a member in', () => {
     expect(authStage({ sessionLoaded: true, hasSession: true, profile: 'member' })).toBe('member');
   });

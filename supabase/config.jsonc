@@ -286,6 +286,12 @@
       // TrayDaye signs in with a 6-digit code only, never a link. New users get the
       // confirmation template on their first code and the magic link template after that.
       "template": {
+        // A new member's first code. redeem-invite creates them as an unconfirmed, invited user,
+        // and entering this code is what confirms the email.
+        "invite": {
+          "subject": "Your TrayDaye code",
+          "content_path": "./supabase/templates/otp.html"
+        },
         "confirmation": {
           "subject": "Your TrayDaye code",
           "content_path": "./supabase/templates/otp.html"

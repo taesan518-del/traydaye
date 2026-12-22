@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import { supabase } from '@/lib/supabase';
 
+import { fetchAccountState } from './api';
 import { authStage, type AuthStage, type ProfileStatus } from './authStage';
 
 export type Profile = { id: string; display_name: string };
@@ -23,7 +24,7 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-type ProfileResult = { userId: string; profile: Profile | null; error: boolean };
+type ProfileResult = { userId: string; profile: Profile | null; deleting: boolean; error: boolean };
 
 async function fetchProfile(userId: string): Promise<ProfileResult> {
   const { data, error } = await supabase
@@ -31,7 +32,15 @@ async function fetchProfile(userId: string): Promise<ProfileResult> {
     .select('id, display_name')
     .eq('id', userId)
     .maybeSingle<Profile>();
-  return { userId, profile: error ? null : data, error: Boolean(error) };
+  if (error) return { userId, profile: null, deleting: false, error: true };
+  if (data) return { userId, profile: data, deleting: false, error: false };
+  // No visible profile: not joined yet, or frozen for deletion (RLS hides a frozen profile).
+  try {
+    const state = await fetchAccountState();
+    return { userId, profile: null, deleting: state === 'deleting', error: false };
+  } catch {
+    return { userId, profile: null, deleting: false, error: true };
+  }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -85,7 +94,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const profile = current?.profile ?? null;
   const profileError = Boolean(current?.error);
   const profileStatus: ProfileStatus =
-    !current || current.error ? 'unknown' : current.profile ? 'member' : 'none';
+    !current || current.error
+      ? 'unknown'
+      : current.deleting
+        ? 'deleting'
+        : current.profile
+          ? 'member'
+          : 'none';
 
   const signOut = useCallback(async () => {
     setPendingInvite(null);

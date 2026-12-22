@@ -15,9 +15,15 @@ type RedeemStatus =
   | 'invalid_invite'
   | 'email_unverified'
   | 'invalid_client'
+  | 'account_deleting'
   | 'rate_limited';
 
-type RedeemResponse = { status: RedeemStatus; display_name?: string };
+type RedeemResponse = {
+  status: RedeemStatus;
+  display_name?: string;
+  /** For `start`: who sends the code, or that one was sent less than a minute ago. */
+  email?: 'sent' | 'recently_sent' | 'client';
+};
 
 function httpStatus(error: unknown): number | null {
   if (!(error instanceof FunctionsHttpError)) return null;
@@ -48,14 +54,20 @@ export async function checkInvite(code: string): Promise<InviteCheck> {
   return toInviteCheck(status, 'valid');
 }
 
+export type StartResult = 'sent' | 'recently_sent' | 'invalid' | 'rate_limited';
+
 /**
- * Signed out, new member: registers the email against a valid invite, then emails a one-time code.
+ * Signed out, new member: registers the email against a valid invite and gets a one-time code
+ * emailed. A new email is sent Auth's invite email by the server and stays unconfirmed until the
+ * code is entered. An email that already has an account gets the normal sign-in code instead.
  */
-export async function startSignUp(code: string, email: string): Promise<InviteCheck> {
-  const { status } = await redeemInvite({ action: 'start', code, email });
-  const result = toInviteCheck(status, 'started');
-  if (result === 'valid') await sendCode(email);
-  return result;
+export async function startSignUp(code: string, email: string): Promise<StartResult> {
+  const response = await redeemInvite({ action: 'start', code, email });
+  if (response.status === 'rate_limited') return 'rate_limited';
+  if (response.status !== 'started') return 'invalid';
+  if (response.email === 'recently_sent') return 'recently_sent';
+  if (response.email === 'client') await sendCode(email);
+  return 'sent';
 }
 
 /** Signed out, returning member. Returns false if there is no account for this email. */
@@ -90,16 +102,25 @@ export async function verifyCode(email: string, token: string): Promise<boolean>
   return Boolean(data.session);
 }
 
-export type InvitePreview = { status: 'valid'; displayName: string } | { status: 'invalid' | 'rate_limited' };
+export type InvitePreview =
+  | { status: 'valid'; displayName: string }
+  | { status: 'invalid' | 'rate_limited' | 'account_deleting' };
 
 /** Signed in: the display name San set on this invite, if it can be used. */
 export async function previewInvite(code: string): Promise<InvitePreview> {
   const { status, display_name } = await redeemInvite({ action: 'preview', code });
   if (status === 'valid' && display_name) return { status: 'valid', displayName: display_name };
-  return { status: status === 'rate_limited' ? 'rate_limited' : 'invalid' };
+  if (status === 'rate_limited' || status === 'account_deleting') return { status };
+  return { status: 'invalid' };
 }
 
-export type CompleteResult = 'redeemed' | 'already_member' | 'invalid_invite' | 'rate_limited' | 'failed';
+export type CompleteResult =
+  | 'redeemed'
+  | 'already_member'
+  | 'invalid_invite'
+  | 'rate_limited'
+  | 'account_deleting'
+  | 'failed';
 
 /** Signed in: consumes the invite and creates the profile. */
 export async function completeRedemption(code: string): Promise<CompleteResult> {
@@ -113,18 +134,46 @@ export async function completeRedemption(code: string): Promise<CompleteResult> 
     status === 'redeemed' ||
     status === 'already_member' ||
     status === 'invalid_invite' ||
-    status === 'rate_limited'
+    status === 'rate_limited' ||
+    status === 'account_deleting'
   ) {
     return status;
   }
   return 'failed';
 }
 
-/** Signed in: removes the profile and the Auth user, then clears the local session. */
+/** Deletion may or may not have happened: the server didn't confirm the account is gone. */
+export class DeletionUnconfirmedError extends Error {
+  constructor() {
+    super('Account deletion was not confirmed');
+    this.name = 'DeletionUnconfirmedError';
+  }
+}
+
+/**
+ * Signed in: removes the account. Resolves, and clears the local session, only when the server
+ * confirms the account is gone. Every other outcome, including a 401, throws
+ * DeletionUnconfirmedError and leaves the user signed in so they can retry (Codex finding 3).
+ */
 export async function deleteAccount(): Promise<void> {
-  const { error } = await supabase.functions.invoke('delete-account', { body: {} });
-  // A 401 means the session no longer exists, for example because an earlier attempt already
-  // removed the user. Either way the local session is cleared.
-  if (error && httpStatus(error) !== 401) throw error;
+  let confirmed = false;
+  try {
+    const { data, error } = await supabase.functions.invoke<{ status?: string }>('delete-account', {
+      body: {},
+    });
+    confirmed = !error && data?.status === 'deleted';
+  } catch {
+    confirmed = false;
+  }
+  if (!confirmed) throw new DeletionUnconfirmedError();
   await supabase.auth.signOut({ scope: 'local' });
+}
+
+export type AccountState = 'member' | 'deleting' | 'none';
+
+/** Signed in: whether this account is a member, being deleted, or has not joined yet. */
+export async function fetchAccountState(): Promise<AccountState> {
+  const { data, error } = await supabase.rpc('account_state');
+  if (error) throw error;
+  return data === 'member' || data === 'deleting' ? data : 'none';
 }

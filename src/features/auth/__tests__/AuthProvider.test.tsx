@@ -21,8 +21,11 @@ jest.mock('@/lib/supabase', () => ({
         eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
       }),
     })),
+    rpc: (...args: unknown[]) => mockRpc(...args),
   },
 }));
+
+const mockRpc = jest.fn((..._args: unknown[]) => Promise.resolve({ data: 'none' as string, error: null }));
 
 type Auth = ReturnType<typeof useAuth>;
 let auth: Auth | null = null;
@@ -54,4 +57,18 @@ it('forgets the pending invite and email when the session ends', async () => {
     mockListener?.('SIGNED_OUT', null);
   });
   expect(screen.getByTestId('pending').props.children).toBe('none');
+});
+
+it('puts an account whose deletion has started on the deleting stage (Codex finding 3)', async () => {
+  mockRpc.mockResolvedValueOnce({ data: 'deleting', error: null });
+  await render(
+    <AuthProvider>
+      <Probe onAuth={capture} />
+    </AuthProvider>,
+  );
+  await act(async () => {
+    mockListener?.('SIGNED_IN', { user: { id: 'u2' } });
+  });
+  expect(mockRpc).toHaveBeenCalledWith('account_state');
+  expect(auth?.stage).toBe('deleting');
 });
