@@ -1,0 +1,61 @@
+import { useState } from 'react';
+import { Alert } from 'react-native';
+
+import { deleteAccount } from '@/features/auth/api';
+import { useAuth } from '@/features/auth/AuthProvider';
+import { DELETE_UNCONFIRMED_MESSAGE } from '@/features/auth/messages';
+import { Body, Button, ErrorText, Screen } from '@/lib/ui';
+
+export default function SettingsScreen() {
+  const { signOut } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+
+  async function onDelete() {
+    setBusy(true);
+    setUnconfirmed(false);
+    try {
+      // Resolves only once the server confirms the account is gone; it then signs out, which
+      // returns the app to the invite screen.
+      await deleteAccount();
+    } catch {
+      // Any other outcome, including a 401, means deletion is unconfirmed.
+      setUnconfirmed(true);
+      setBusy(false);
+    }
+  }
+
+  function confirmDelete() {
+    Alert.alert(
+      'Delete your account?',
+      "This removes your profile straight away. To come back, you'll need a new invite from San.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => void onDelete() },
+      ],
+    );
+  }
+
+  return (
+    <Screen testID="settings-screen" underHeader>
+      <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
+      <Body>Deleting your account removes your profile and signs you out on every device.</Body>
+      <ErrorText testID="delete-error">{unconfirmed ? DELETE_UNCONFIRMED_MESSAGE : null}</ErrorText>
+      <Button
+        title={unconfirmed ? 'Try deleting again' : 'Delete account'}
+        kind="danger"
+        testID="delete-account"
+        busy={busy}
+        onPress={confirmDelete}
+      />
+      {unconfirmed ? (
+        <Button
+          title="Sign in again"
+          kind="secondary"
+          testID="delete-sign-in-again"
+          onPress={() => void signOut()}
+        />
+      ) : null}
+    </Screen>
+  );
+}

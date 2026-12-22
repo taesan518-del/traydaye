@@ -151,5 +151,6 @@ The notice must describe:
 
 What never goes to PostHog or Sentry: images, paths, labels, model findings, names, email addresses, invite codes, report data or free text.
 - Turn off session replay and automatic payload capture.
-- Remove URLs, headers, breadcrumbs and attachments before sending a crash report.
+- A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
+- Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.
 - Don't claim a processing region or retention period for Gemini or Sentry until it has been verified.

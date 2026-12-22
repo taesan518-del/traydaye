@@ -31,7 +31,7 @@ How sending works:
 | $insert_id | Random UUID per logical event, reused on delivery retries |
 | app_version | String from an allowlist of shipped builds |
 | platform | Enum `ios` or `android` |
-| pilot_day | Integer 1 to 29: the Sydney calendar date of `timestamp`, minus 18 January 2027, plus one |
+| pilot_day | Integer 1 to 29: the Sydney calendar date of `timestamp`, minus 18 January 2027, plus one; 1 for a `sign_up` from before the pilot |
 
 App version and platform:
 - They are checked at redemption, at save and on each server action.
@@ -43,6 +43,13 @@ Correlation ID:
 - Analytics identifiers are never exposed through friend reads.
 
 No events are sent outside the pilot dates.
+
+Sign-ups before the pilot (San, 22 Dec 2026): most members join during onboarding, before 18 January 2027.
+- Their `sign_up` is queued as usual and stays in the outbox, unsent.
+- It is sent when the pilot window opens, and it is not dropped.
+- It keeps its real sign-up time as `timestamp`, and its `pilot_day` is 1 (San confirmed, 22 Dec 2026).
+- Those members count as eligible from week 1.
+- Account deletion before the window opens cancels it like any pending event.
 
 ## Events
 

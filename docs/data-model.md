@@ -261,6 +261,90 @@ Delivery rules:
 - **Account deletion** is the only thing that removes events: pending rows are cancelled and PostHog events are deleted.
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
+### Private service tables
+These five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026.
+- **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
+- None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
+- Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
+
+#### invite_failures
+Counts failed invite guesses, for the limit of 30 per network address per 15 minutes.
+
+| column | type | notes |
+|---|---|---|
+| client_key | text | keyed hash (HMAC-SHA256) of the caller's IP address; not unique |
+| failed_at | timestamptz | |
+
+- A row is added for a code that was never issued, and when a pending sign-up switches to a different email.
+- **Kept:** 15 minutes, then deleted by the client's next check or the purge job.
+
+#### issued_invite_codes
+Remembers which codes were ever issued, so a used, expired, revoked or deleted code never counts as a guess and is never issued again.
+
+| column | type | notes |
+|---|---|---|
+| code_hash | bytea PK | SHA-256 hash of the code; no link to a person, account or time |
+
+- **Kept:** indefinitely. It survives account deletion and invite revocation on purpose, and no job removes it.
+
+#### account_deletions
+Records that an account's deletion has started, even if it has no profile yet, so it can't join or see a name while deletion finishes.
+
+| column | type | notes |
+|---|---|---|
+| user_id | uuid PK FK auth.users, CASCADE | |
+| requested_at | timestamptz | first request; repeats don't change it |
+
+- **Kept:** until the Auth user is removed, normally within the same request. If that removal fails, the cleanup job removes the user, and this row with it, once the request is an hour old.
+
+#### pending_signups
+Links an invite to the one email address currently signing up with it, so an invite can't hold more than one unverified account. It is written before Auth is contacted.
+
+| column | type | notes |
+|---|---|---|
+| code | text PK FK cohort_invites, CASCADE | the invite code |
+| email_hash | bytea unique | SHA-256 hash of the address |
+| reserved_at | timestamptz | when this sign-up last started |
+
+- **Kept:** until the person joins or starts deletion, the address is corrected or moves to another invite, or the invite is removed. Otherwise the cleanup job removes it after an hour, once its unverified account is gone.
+
+#### code_sends
+Reserves each invite email before Auth is asked to send it, so an address gets at most one a minute, even from overlapping requests.
+
+| column | type | notes |
+|---|---|---|
+| email_hash | bytea PK | SHA-256 hash of the address |
+| send_id | uuid | identifies the attempt, so only that attempt can release it after a failed send |
+| reserved_at | timestamptz | |
+
+- **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once.
+
+### Account and invite locking
+Preview, joining, deletion, cleanup and sending a code can overlap for the same account or invite. They all follow one rule:
+1. Take one database-wide lock (`private.lock_accounts`) until the step commits, so our own steps run one at a time. Nobody waits on Auth or email while holding it.
+2. Lock the account's `auth.users` row. Supabase Auth can't take the first lock, but it locks this row whenever it verifies, signs in or removes a user.
+3. Only then read the current state and decide.
+
+What happens in each overlap:
+
+| Steps | If the first one wins | If the second one wins |
+|---|---|---|
+| preview, deletion or removal | the name was shown to a live account | no name |
+| preview, join | preview shows the name, then the join completes | preview answers `already_member` |
+| join, deletion | the new profile is frozen and its `sign_up` cancelled | the join is refused and the invite stays unused |
+| join, cleanup | the account, profile, invite and event are kept | the join is refused and the invite stays unused |
+| join, sending a code | the invite is used; a code still being sent is void and its unverified account is removed | the join uses the invite and the pending sign-up is cleared |
+| join, another join on the same invite | the first joins, the second is refused | the reverse |
+| deletion, cleanup | the frozen account is kept for an hour for the app to finish | nothing is left to delete |
+| sending a code, cleanup | the account counts as active for another hour | Auth creates a fresh account and sends the code |
+| sending, sending to the same address | one email; the second start is told a code was just sent | the reverse |
+| sending, sending to a corrected address | the correction takes over at once and the mistyped, unverified account is removed, even if its email was still being sent | the reverse |
+| entering a code, correcting the address | the verified account is kept | the mistyped account is removed and its code stops working |
+| San revoking an invite, any of these | the invite is refused | a joined member's invite can't be revoked this way |
+
+- Cleanup removes people who haven't joined an hour after their last sign-up step: created, sent a code or signed in. It never removes a joined account unless its owner asked for deletion and that stalled for an hour.
+- One lock for everyone suits a pilot of 20 to 40 people. Split it per account before a much larger release.
+
 ## Access matrix
 
 Each cell lists every allowed operation, including privileged workflows. "None" means denied. Parent cascades and the stated SET NULL run only during an authorized removal. "Via" means a checked operation with no direct client write. Other members read profiles only through the projection. Unrestricted table change streams are not enabled.
@@ -284,6 +368,11 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | user_outfit_items | Self; scoped grant and rendering operations | Redemption or award trigger | None | Account cascade only |
 | achievements | Only those awarded to self; San; award operation | San seeds the catalog | None | None |
 | user_achievements | Recipient and San | San, via manual award | None | Account cascade only |
+| invite_failures | Invite check only | Invite check and sign-up start | None | Invite check and purge job, after 15 minutes |
+| issued_invite_codes | Invite check only | Trigger on a new invite | None | None |
+| account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
+| pending_signups | Sign-up and cleanup operations | Sign-up start | Sign-up start | Sign-up start, redemption, deletion service and cleanup; invite cascade |
+| code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release and cleanup |
 
 `bite_counts`:
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.

@@ -1,0 +1,13 @@
+# Acceptance 1: valid invite code, email, emailed code, profile, Hall.
+appId: com.traydaye.app
+name: A new member with a valid invite reaches Hall
+---
+- runFlow: subflows/sign_up.yaml
+- assertVisible:
+    id: hall-screen
+- assertVisible:
+    id: tab-hall
+- assertVisible:
+    id: tab-log
+- assertVisible:
+    id: tab-me
