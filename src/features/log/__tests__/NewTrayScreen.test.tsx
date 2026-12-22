@@ -5,7 +5,7 @@ import { saveTray } from '../api';
 import { choosePhoto } from '../photoLibrary';
 import { clearTemporaryPhotos } from '../preparePhoto';
 import { today } from '../dates';
-import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_REFUSED, SAVE_UNCONFIRMED } from '../messages';
+import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED } from '../messages';
 
 const mockDismissTo = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }) }));
@@ -67,6 +67,19 @@ it('retries an unconfirmed save as exactly the same tray', async () => {
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
   expect(mockDismissTo).toHaveBeenCalledTimes(1);
+});
+
+it('does not offer to save a tray again that was deleted elsewhere', async () => {
+  save.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce('deleted');
+  await open();
+  await press('choose-endo');
+  await press('save-tray');
+  await screen.findByText(SAVE_UNCONFIRMED);
+  await press('save-tray');
+  expect(await screen.findByText(SAVE_DELETED)).toBeTruthy();
+  expect(screen.queryByTestId('photo-preview')).toBeNull();
+  await press('save-tray');
+  expect(save).toHaveBeenCalledTimes(2);
 });
 
 it('lets the member change a tray that was refused', async () => {

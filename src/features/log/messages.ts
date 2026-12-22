@@ -6,6 +6,7 @@ export const LOAD_FAILED = "We couldn't load your log. Check your connection and
 export const PHOTO_FAILED = "We couldn't use that photo. Try another one.";
 export const CHOOSE_CATEGORY = 'Pick a category.';
 export const SAVE_REFUSED = "That tray wasn't saved. Choose the photo again and retry.";
+export const SAVE_DELETED = 'This tray was already saved, and has since been deleted.';
 export const SAVE_BUSY = 'Still saving. Try again in a moment.';
 export const SAVE_UNCONFIRMED =
   "We couldn't confirm that your tray was saved. Tap Save again. It won't be added twice.";

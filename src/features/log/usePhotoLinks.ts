@@ -25,6 +25,7 @@ export function usePhotoLinks(ids: string): Links {
     useCallback(() => {
       if (!ids) return;
       let active = true;
+      let request = 0;
       let renew: ReturnType<typeof setTimeout> | undefined;
       let expire: ReturnType<typeof setTimeout> | undefined;
 
@@ -42,18 +43,23 @@ export function usePhotoLinks(ids: string): Links {
 
       async function load() {
         clearTimeout(renew);
+        const mine = ++request;
+        const superseded = () => !active || mine !== request;
         let wait = RETRY_MS;
         try {
-          const next = await fetchPhotoLinks(ids.split(','));
-          if (!active) return;
+          const all = await fetchPhotoLinks(ids.split(','));
+          if (superseded()) return;
+          // A slow answer can hold links that have already run out.
+          const next = live(all, Date.now());
           setLinks(next);
           dropWhenDue(next);
           const ends = Object.values(next).map((link) => link.expiresAt);
-          if (ends.length === 0) return;
-          const first = Math.min(...ends) - Date.now();
+          // Nothing can be shown, unless the answer was merely slow.
+          if (Object.keys(all).length === 0) return;
+          const first = ends.length > 0 ? Math.min(...ends) - Date.now() : 0;
           wait = Math.max(first - RENEW_BEFORE_MS, RETRY_MS);
         } catch {
-          if (!active) return;
+          if (superseded()) return;
           setLinks((shown) => live(shown, Date.now()));
         }
         clearTimeout(renew);

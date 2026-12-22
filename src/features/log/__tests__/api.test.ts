@@ -13,6 +13,8 @@ it('tells a saved tray from a refused one and from no clear answer', async () =>
   await expect(saveTray(tray)).resolves.toBe('saved');
   invoke.mockResolvedValueOnce({ data: { status: 'busy' }, error: null });
   await expect(saveTray(tray)).resolves.toBe('busy');
+  invoke.mockResolvedValueOnce({ data: { status: 'deleted' }, error: null });
+  await expect(saveTray(tray)).resolves.toBe('deleted');
   invoke.mockResolvedValueOnce({ data: { status: 'invalid_photo' }, error: null });
   await expect(saveTray(tray)).resolves.toBe('refused');
   invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });

@@ -10,6 +10,7 @@ import {
   CHOOSE_CATEGORY,
   PHOTO_FAILED,
   SAVE_BUSY,
+  SAVE_DELETED,
   SAVE_REFUSED,
   SAVE_UNCONFIRMED,
   SETUPS_ONLY,
@@ -84,9 +85,13 @@ export default function NewTrayScreen() {
         return;
       }
       setUnconfirmed(result === 'busy');
-      // Refused for good, so what is sent next is a new tray.
-      if (result === 'refused') setSaveKey(newSaveKey());
-      setError(result === 'busy' ? SAVE_BUSY : SAVE_REFUSED);
+      if (result !== 'busy') {
+        // Settled for good, so whatever is sent next is a new tray.
+        setSaveKey(newSaveKey());
+        // The member deleted this one, so it must be chosen again on purpose.
+        if (result === 'deleted') setPhoto(null);
+      }
+      setError(result === 'busy' ? SAVE_BUSY : result === 'deleted' ? SAVE_DELETED : SAVE_REFUSED);
     } catch {
       setUnconfirmed(true);
       setError(SAVE_UNCONFIRMED);

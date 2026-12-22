@@ -6,7 +6,7 @@ Branch `taesan518-del/slice/02a-private-log`. Built overnight on 23 Dec 2026 wit
 Each has a working choice in place that is easy to undo.
 
 1. **Photos disappear after 24 hours for now. Is that all right until the privacy check exists?** The privacy rules say a photo without a passed check gets no link and is deleted 24 hours after saving, "whether or not a worker ran". The check isn't built, so this applies to every photo. The log entry, its date and all totals stay, and the entry says "This photo couldn't be checked, so it was deleted. Your log entry is kept." I kept the rule because you asked me to leave out anything that conflicts with it. To keep test photos longer, change one interval in `finish_tray`, in a new migration.
-2. **Is it all right that deleting an account can, rarely, take up to ten minutes to confirm?** This happens only if file storage stopped answering while a photo was being uploaded, because that photo could still arrive. The account is locked straight away. The app says deletion isn't confirmed and offers Try again. If you never retry, the server finishes it within about an hour and a quarter.
+2. **When a hosted project is set up, can you have this checked first?** Late photos are refused by a trigger on Storage's own table (`storage.objects`). It works on the local stack. I haven't touched a hosted service, so I can't confirm it is allowed there. If it isn't, the migration stops with an error; nothing would be skipped silently. Run `e2e/api/trays.mjs`'s late-upload case against a staging project before launch (the script only runs locally today).
 3. **The `log` analytics event isn't queued yet.** docs/analytics-events.md expects it from `save-tray`. You didn't list it for this slice, and nothing is sent anywhere yet. It must be added before 18 January, because week-4 retention is counted from it.
 4. **Weeks run Monday to Sunday.** Deleting the only tray in a week takes that week off "total weeks logged".
 5. **"Recent categories first" means the last three you used,** then the rest in your order.
@@ -19,7 +19,7 @@ Each has a working choice in place that is easy to undo.
 
 ## What changed
 - **First fixes** (`Forget the email hash…`): a send that Auth reports as failed now clears both places the hashed email was kept, including when the address turned out to be verified already. The Maestro typo flow erases until nothing of the typo is left. The invite-switching bug is untouched, as San asked. docs/spec.md has the sharing limits.
-- **Database** (`20261223000200_trays.sql`, and `20261223000300_review_photo_cleanup.sql` after the first review): `trays`, the private `tray-photos` bucket, `my_log` for the totals, and service-only operations for saving, deleting and purging.
+- **Database** (`20261223000200_trays.sql`, then `20261223000300_review_photo_cleanup.sql` and `20261223000400_refuse_late_photos.sql` after the reviews): `trays`, the private `tray-photos` bucket, `my_log` for the totals, and service-only operations for saving, deleting and purging.
 - **Edge Functions:** `save-tray`, `delete-tray`, `photo-urls` and the scheduled `sweep-photos`. `delete-account` now removes photos first.
 - **App:** the Log tab (totals, month calendar, categories), Log a tray, a day's trays, and one tray with Delete. Styles are in `src/theme`.
 - **Photo library picker:** development builds, and builds made with `EXPO_PUBLIC_TEST_PHOTO_LIBRARY=on`. It is compiled out of any other build.
@@ -203,7 +203,7 @@ Verdict: must fix 4
 ### Replies to review 1 (Claude Code)
 All four must-fix findings were right, and all are fixed.
 
-1. **Late uploads · fixed.** My own test had seen an upload arrive 13 seconds after its timeout, but I had only covered the deleted-tray case. The upload is now cancelled at 30 seconds. An upload with no clear answer keeps a hidden record for ten minutes, and account deletion isn't confirmed while one exists. Tests: `19_photo_cleanup`, and `e2e/api/trays.mjs` with Storage frozen mid-upload. The ten minutes is a limit I chose, not a confirmation from Storage, which can't give one. The scheduled sweep would still remove anything later than that.
+1. **Late uploads · fixed, then replaced after review 2.** My own test had seen an upload arrive 13 seconds after its timeout, but I had only covered the deleted-tray case. The first fix waited ten minutes for a photo that might still arrive. Review 2 rightly called that an assumption; see its reply 1.
 2. **Cleanup with nobody using the app · fixed.** A database job runs every five minutes and calls the new `sweep-photos`, which works through every waiting batch. The functions register their own address, and the job makes a one-time token for each call, so there is no secret to set up. A stalled account is then removed by the existing job. Tests: `19_photo_cleanup`, and `trays.mjs`, which finishes an interrupted deletion using only the job's function.
 3. **Replay after deletion · fixed.** `private.deleted_saves` keeps the random key of each deleted save and nothing about the tray. Tests: save, delete, replay in both `19_photo_cleanup` and `trays.mjs`. An unfinished save can still be retried. I also found that a failed upload whose clean-up failed made its own retry look deleted; its key is now freed at once.
 4. **Leftover originals on the phone · fixed.** Temporary photos are now cleared when the app starts, when the session ends (sign-out or account deletion) and when the picker fails. Preparation in progress clears its own files when it stops. Tests: `signOutClearsPhotos`, `preparePhoto` and `NewTrayScreen`.
@@ -376,3 +376,13 @@ I kept the workspace read-only and made no changes.
 
 Verdict: must fix 1
 <!-- codex-2 end -->
+
+### Replies to review 2 (Claude Code)
+
+1. **Late uploads · fixed.** The ten-minute wait is gone. Storage records a photo in one transaction at the very end of an upload. A trigger inside that transaction now refuses the photo unless its tray is still `uploading`, and it locks the tray's row until Storage commits. Deleting an account closes its uploads first, so an upload either lands before the photos are listed and is removed, or is refused, however late it is. Tests: `18_tray_races` (two real sessions), `19_photo_cleanup`, and `trays.mjs`, which sends half a photo to the real Storage service, deletes the account, sends the rest, and finds the upload refused with no row and no file. The same slow upload to a waiting tray succeeds, so the test can tell the difference.
+2. **Crashed save mistaken for a deleted one · fixed.** The sweep frees the save key too. Your six-minute case is in `19_photo_cleanup`.
+3. **Offering to resave a deleted tray · fixed.** `deleted` is now its own answer. The app says the tray was already saved and has since been deleted, and clears the photo (`NewTrayScreen` and `api` tests).
+4. **Scheduled clean-up test · fixed.** `trays.mjs` now sets up a waiting deletion and a stalled account deletion after other sweeps have ended, checks that both stay put, runs only the scheduled job, and checks rows, files and the account go.
+5. **Expired links after a slow answer · fixed.** Links that have run out are dropped on arrival, and an older answer can't replace a newer one (two new `usePhotoLinks` tests).
+
+**6, 7 and 8 wait for San:** Questions 9, 10 and 3.

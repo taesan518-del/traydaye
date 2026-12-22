@@ -61,14 +61,14 @@ export type NewTray = {
 
 /**
  * `saved`: it is in the log. `refused`: it isn't, and never will be without changes. `busy`: an
- * earlier copy of this save is still running. Anything else throws, and may or may not have saved.
+ * earlier copy of this save is still running. `deleted`: it was saved, then deleted elsewhere. Anything else throws, and may or may not have saved.
  */
-export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy'> {
+export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted'> {
   const { data, error } = await supabase.functions.invoke<{ status?: string }>('save-tray', {
     body: { save_key: tray.saveKey, category: tray.category, date: tray.date, photo: tray.photo },
   });
   if (error || !data?.status) throw error ?? new Error('save-tray returned no status');
-  if (data.status === 'saved' || data.status === 'busy') return data.status;
+  if (data.status === 'saved' || data.status === 'busy' || data.status === 'deleted') return data.status;
   return 'refused';
 }
 

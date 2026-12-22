@@ -1,6 +1,6 @@
 import { act, render, screen } from '@testing-library/react-native';
 import { useEffect } from 'react';
-import { Text } from 'react-native';
+import { AppState, Text } from 'react-native';
 
 import { fetchPhotoLinks } from '../api';
 import { usePhotoLinks } from '../usePhotoLinks';
@@ -55,6 +55,36 @@ it('takes each photo away at its own time while renewal hangs', async () => {
   expect(shown()).toBe('b');
   await wait(10_000);
   expect(shown()).toBe('none');
+});
+
+it('never shows a link that ran out while the answer was on its way', async () => {
+  const expiresAt = Date.now() + 60_000;
+  fetchLinks.mockImplementationOnce(
+    () => new Promise((resolve) => setTimeout(() => resolve({ a: { uri: 'u', expiresAt } }), 61_000)),
+  );
+  fetchLinks.mockRejectedValue(new Error('offline'));
+  await render(<Probe ids="a" />);
+  await wait(61_000);
+  expect(shown()).toBe('none');
+  await wait(5_000);
+  expect(fetchLinks).toHaveBeenCalledTimes(2);
+});
+
+it('ignores an older answer that arrives after a newer one', async () => {
+  let resume: (state: string) => void = () => undefined;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+    resume = listener as typeof resume;
+    return { remove: jest.fn() } as never;
+  });
+  const link = { uri: 'u', expiresAt: Date.now() + 60_000 };
+  fetchLinks.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve({ a: link }), 1_000)));
+  // The photo was deleted in between, so the newer answer leaves it out.
+  fetchLinks.mockResolvedValue({});
+  await render(<Probe ids="a" />);
+  await act(async () => resume('active'));
+  await wait(2_000);
+  expect(shown()).toBe('none');
+  jest.restoreAllMocks();
 });
 
 it('takes the photo away as soon as the server stops offering it', async () => {

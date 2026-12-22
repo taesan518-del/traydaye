@@ -47,7 +47,7 @@ select is((select public.finish_tray(:'a', id) from t), true, 'with its photo it
 select is((select check_cutoff_at - saved_at from public.trays where id = (select id from t)), interval '24 hours', 'the 24-hour cutoff is set');
 select is(pg_temp.reserve('10'), (select jsonb_build_object('status', 'saved', 'tray_id', id) from t), 'repeating the save returns the same tray');
 select is((select count(*)::int from public.trays where saved_at is not null), 1, 'and adds nothing');
-select is((select public.abandon_tray(id, true) from t), false, 'a saved tray cannot be abandoned');
+select is((select public.abandon_tray(id) from t), false, 'a saved tray cannot be abandoned');
 select is((select status::text from public.trays where id = (select id from t)), 'checking', 'and stays saved');
 
 -- Half-finished uploads ----------------------------------------------------------------------------
@@ -62,15 +62,17 @@ select results_eq('select public.photos_to_purge(100)', $$select '00000000-0000-
 select public.settle_trays();
 select ok((select public.tray_exists(id) from dead), 'its row stays while the photo exists');
 select pg_temp.remove(id) from dead;
-update public.trays set created_at = now() - interval '11 minutes' where id = (select id from dead);
 select public.settle_trays();
 select ok(not (select public.tray_exists(id) from dead), 'and goes once it is gone');
-update public.trays set created_at = now() - interval '11 minutes' where id = (select id from again);
+update public.trays set created_at = now() - interval '6 minutes' where id = (select id from again);
 select public.photos_to_purge(100);
 select public.settle_trays();
 select ok(not (select public.tray_exists(id) from again), 'an abandoned reservation with no photo is removed');
+-- A photo whose row vanished afterwards, as when San removes a user by hand.
+insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) values ('30000000-0000-0000-0000-000000000001', :'a', gen_random_uuid(), 'exam', current_date);
 select pg_temp.put(:'a', '30000000-0000-0000-0000-000000000001');
-select results_eq('select public.photos_to_purge(100)', $$values ('00000000-0000-0000-0000-0000000000a1/30000000-0000-0000-0000-000000000001.jpg')$$, 'a photo that arrives after its row has gone is still purged');
+delete from public.trays where id = '30000000-0000-0000-0000-000000000001';
+select results_eq('select public.photos_to_purge(100)', $$values ('00000000-0000-0000-0000-0000000000a1/30000000-0000-0000-0000-000000000001.jpg')$$, 'a photo that outlives its row is still purged');
 select pg_temp.remove('30000000-0000-0000-0000-000000000001');
 
 -- Deleting a tray ----------------------------------------------------------------------------------
@@ -110,7 +112,7 @@ select public.begin_account_deletion(:'a');
 select is(pg_temp.reserve('52') ->> 'status', 'not_member', 'a frozen account cannot start a save');
 select pg_temp.put(:'a', id) from late;
 select is((select public.finish_tray(:'a', id) from late), false, 'nor finish one already under way');
-select is((public.account_photos(:'a') ->> 'uploading')::boolean, true, 'deletion waits for an upload under way');
+select is((select count(*)::int from public.account_photos(:'a')), 2, 'deletion finds the saved photo and the one from the upload under way');
 update public.profiles set deleting_at = now() - interval '2 hours' where id = :'a';
 update private.account_deletions set requested_at = now() - interval '2 hours' where user_id = :'a';
 select private.cleanup_accounts();

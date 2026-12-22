@@ -1,6 +1,6 @@
 -- Overlapping actions on trays, in two real sessions (see 09_deletion_race for how).
 begin;
-select plan(9);
+select plan(14);
 create extension if not exists dblink with schema extensions;
 create temp table c as
 select gen_random_uuid() as u, gen_random_uuid() as v, gen_random_uuid() as k,
@@ -48,9 +48,30 @@ select pg_sleep(0.3);
 select is(extensions.dblink_is_busy('b'), 1, 'the account deletion waits for it');
 select extensions.dblink_exec('a', 'commit');
 select pg_temp.finish_query('b');
-select is(jsonb_array_length(pg_temp.q('setup', format('select public.account_photos(%L)::text', v))::jsonb -> 'paths'), 1, 'and then sees its photo to remove') from c;
+select is(pg_temp.q('setup', format('select count(*)::text from public.account_photos(%L)', v)), '1', 'and then sees its photo to remove') from c;
 
-select extensions.dblink_exec('setup', format($$begin; select set_config('storage.allow_delete_query', 'true', true); delete from storage.objects where bucket_id = 'tray-photos' and (starts_with(name, %L) or starts_with(name, %L)); delete from auth.users where id in (%L, %L); commit$$, u, v, u, v)) from c;
+-- An upload completing while its account is deleted. Storage records the photo in one transaction.
+create temp table three as select gen_random_uuid() as t1, gen_random_uuid() as t2, gen_random_uuid() as w;
+select extensions.dblink_exec('setup', format(
+  $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
+    insert into public.profiles (id, display_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select x, %L, gen_random_uuid(), 'exam', current_date from unnest(array[%L, %L]::uuid[]) x$$, w, w || '@race.example.test', w, w, w, t1, t2)) from three;
+select pg_temp.q('setup', format('select public.begin_account_deletion(%L)::text', w)) from three;
+-- The upload first: it is recorded but not yet committed.
+select extensions.dblink_exec('a', 'begin');
+select extensions.dblink_exec('a', format($$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$, w || '/' || t1 || '.jpg')) from three;
+select extensions.dblink_send_query('b', format('select count(*)::text from public.account_photos(%L)', w)) from three;
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('b'), 1, 'account deletion waits for an upload that is being recorded');
+select extensions.dblink_exec('a', 'commit');
+select is(pg_temp.finish_query('b'), '1', 'and then finds its photo');
+select throws_ok(format($$select extensions.dblink_exec('setup', $q$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$q$)$$, w || '/' || t2 || '.jpg'), '42501', null, 'from then on no upload of that account can complete') from three;
+select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and starts_with(name, %L); commit$$, w)) from three;
+select is(pg_temp.q('setup', format('select count(*)::text from public.account_photos(%L)', w)), '0', 'so once the list is empty it stays empty') from three;
+select extensions.dblink_exec('setup', format('delete from auth.users where id = %L', w)) from three;
+select throws_ok(format($$select extensions.dblink_exec('setup', $q$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$q$)$$, w || '/' || t1 || '.jpg'), '42501', null, 'nor after the account is gone') from three;
+
+select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and (starts_with(name, %L) or starts_with(name, %L)); delete from auth.users where id in (%L, %L); commit$$, u, v, u, v)) from c;
 select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id in (%L, %L)', u, v)), '0', 'the test cleans up after itself') from c;
 select extensions.dblink_disconnect(s) from unnest(array['setup', 'a', 'b']) s;
 select * from finish();

@@ -2,7 +2,7 @@
 // Storage, including Storage being down. Makes two members and deletes them at the end.
 // Run from the repo root, on macOS: node e2e/api/trays.mjs
 import { Buffer } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -83,7 +83,7 @@ const today = new Date().toLocaleDateString('en-CA');
 const month = `${today.slice(0, 8)}01`;
 
 const stored = (id) => Number(sql(`select count(*) from storage.objects where bucket_id = 'tray-photos' and starts_with(name, '${id}/')`));
-const files = (id) => Number(docker('exec', 'supabase_storage_traydaye', 'sh', '-c', `find / -path '*tray-photos*${id}*' -type f 2>/dev/null | wc -l`));
+const files = (id) => Number(docker('exec', 'supabase_storage_traydaye', 'sh', '-c', `find /mnt -path '*tray-photos*${id}*' -type f 2>/dev/null | wc -l`));
 const total = async (who) => (await call('/rest/v1/rpc/my_log', who.token, { p_month: month })).data.total;
 const save = (who, more = {}) =>
   fn('save-tray', who.token, { save_key: randomUUID(), category: 'exam', date: today, photo: PHOTO, ...more });
@@ -91,9 +91,34 @@ const save = (who, more = {}) =>
 const storage = 'supabase_storage_traydaye';
 const storageUp = () => until(async () => (await fetch(`${URL_}/storage/v1/status`)).status === 200);
 
+/** Starts a real upload inside the Storage container and stops half-way until `finish` is called. */
+async function slowUpload(path) {
+  const script = `
+    const photo = Buffer.from(process.argv[1], 'base64');
+    const req = require('http').request({ host: '127.0.0.1', port: 5000, method: 'POST', path: '/object/tray-photos/${path}',
+      headers: { authorization: 'Bearer ' + process.env.SERVICE_KEY, 'content-type': 'image/jpeg', 'content-length': photo.length } },
+      (res) => { res.resume(); res.on('end', () => { console.log('status ' + res.statusCode); process.exit(0); }); });
+    req.on('error', () => { console.log('status 0'); process.exit(0); });
+    req.write(photo.subarray(0, photo.length / 2), () => console.log('half'));
+    process.stdin.once('data', () => req.end(photo.subarray(photo.length / 2)));`;
+  const child = spawn('docker', ['exec', '-i', storage, 'node', '-e', script, PHOTO], { stdio: ['pipe', 'pipe', 'inherit'] });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  if (!(await until(() => output.includes('half')))) throw new Error('the slow upload did not start');
+  await sleep(1000);
+  return async () => {
+    child.stdin.write('go');
+    await until(() => output.includes('status'));
+    return Number(/status (\d+)/.exec(output)?.[1]);
+  };
+}
+const reserve = (who) => JSON.parse(sql(`select public.reserve_tray('${who.id}', '${randomUUID()}', 'exam', current_date)`)).tray_id;
+
 const a = await member('Ana');
 const b = await member('Bo');
 const c = await member('Cy');
+const d = await member('Di');
+const e = await member('Ed');
 // Any member opening the app starts the sweep, so a third member's visits drive it here.
 const swept = (test) => until(async () => (await fn('photo-urls', c.token, { tray_ids: [] })) && test());
 try {
@@ -165,27 +190,52 @@ try {
   }
   const retried = await save(a, { save_key: lost_key });
   check('once it is back, the same save works', ['saved'].includes(retried.data.status), retried);
-  // Only the scheduled job from here: no request from any app.
+  check('and the interrupted deletion is finished', await swept(() => stored(a.id) === 1));
+
+  // The scheduled job alone. Nothing below calls a function that sweeps until the job has run.
+  await save(d);
+  const doomed = (await save(a)).data.tray_id;
+  await sleep(2000); // Lets sweeps started by the requests above end.
+  while ((Date.now() / 1000) % 300 > 285) await sleep(1000); // Keeps clear of the real five-minute job.
+  sql(`update public.trays set status = 'deleting' where id = '${doomed}'`);
+  sql(`select public.begin_account_deletion('${d.id}')`);
+  sql(`update private.account_deletions set requested_at = now() - interval '2 hours' where user_id = '${d.id}'`);
+  await sleep(3000);
+  check('with nobody using the app, a waiting photo stays put', stored(a.id) === 2 && stored(d.id) === 1);
   sql('select private.request_photo_sweep()');
-  check('the scheduled sweep finishes the interrupted deletion by itself', await until(() => stored(a.id) === 1 && sql(`select count(*) from public.trays where owner_id = '${a.id}' and saved_at is not null`) === '1'));
+  check('the scheduled sweep alone removes it', await until(() => stored(a.id) === 1 && files(a.id) === 1));
+  check('and the photos of a stalled account deletion', await until(() => stored(d.id) === 0 && files(d.id) === 0));
+  sql('select private.cleanup_accounts()');
+  check('whose account the scheduled job then removes', sql(`select count(*) from auth.users where id = '${d.id}'`) === '0');
   const claim = await call('/functions/v1/sweep-photos', KEY, { token: randomUUID() });
   check('nobody else can start it', claim.status === 401, claim);
 
-  // Storage hangs: the upload gets no answer and could still arrive
+  // Storage hangs, then carries on with the upload it was sent
+  const hung_key = randomUUID();
   docker('pause', storage);
   let hung;
   try {
-    hung = await save(a);
+    hung = await save(a, { save_key: hung_key });
   } finally {
     docker('unpause', storage);
     await storageUp();
   }
-  const waiting = () => JSON.parse(sql(`select public.account_photos('${a.id}')`)).uploading;
   check('a save with no answer from Storage fails', hung.status >= 500 && (await total(a)) === 1, hung);
-  check('and account deletion would wait for the photo it may still leave', waiting() === true);
-  // Ten minutes later it can no longer arrive.
-  sql(`update public.trays set created_at = created_at - interval '11 minutes' where owner_id = '${a.id}' and not upload_settled`);
-  check('until it can no longer arrive', waiting() === false);
+  await sleep(3000);
+  check('its photo does not turn up later', stored(a.id) === 1 && files(a.id) === 1, [stored(a.id), files(a.id)]);
+  const after = await save(a, { save_key: hung_key });
+  check('and the same save works at once', after.data.status === 'saved', after);
+  await fn('delete-tray', a.token, { tray_id: after.data.tray_id });
+
+  // An upload that is half-way when its account is deleted, and finishes afterwards
+  const control = await slowUpload(`${e.id}/${reserve(e)}.jpg`);
+  const landed = await control();
+  check('a slow upload to a waiting tray completes', landed === 200 && stored(e.id) === 1, landed);
+  const finish = await slowUpload(`${e.id}/${reserve(e)}.jpg`);
+  check('the account can be deleted meanwhile', (await fn('delete-account', e.token, {})).data.status === 'deleted');
+  const late = await finish();
+  check('the late upload is refused', late >= 400, late);
+  check('and leaves no photo or file', await until(() => stored(e.id) === 0 && files(e.id) === 0));
 
   // Past the cutoff
   sql(`update public.trays set saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where owner_id = '${a.id}'`);
@@ -204,7 +254,7 @@ try {
 } finally {
   check('an interrupted account deletion finishes on retry', (await fn('delete-account', b.token, {})).data.status === 'deleted');
   await fn('delete-account', c.token, {});
-  sql(`delete from auth.users where id in ('${a.id}', '${b.id}', '${c.id}')`);
+  sql(`delete from auth.users where id in ('${a.id}', '${b.id}', '${c.id}', '${d.id}', '${e.id}')`);
 }
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

@@ -14,8 +14,8 @@ import { removePhotos, settle, storePhoto, sweepLater } from '../_shared/photos.
 // an error if nothing was saved.
 //
 // A tray appears in the log only after its photo is stored. If anything fails in between, the
-// photo is removed, and the reservation with it. If Storage gave no clear answer, the reservation is
-// kept, hidden, until the photo can no longer arrive, and account deletion waits for it.
+// photo is removed, and the reservation with it. An upload that is
+// still running somewhere is refused by the database when it tries to complete.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -72,10 +72,8 @@ Deno.serve(async (req) => {
     const trayId = reserved.tray_id;
     const path = `${caller.id}/${trayId}.jpg`;
     let saved = false;
-    let upload: Awaited<ReturnType<typeof storePhoto>> = 'unknown';
     try {
-      upload = await storePhoto(path, photo);
-      if (upload === 'stored') {
+      if (await storePhoto(path, photo)) {
         const finished = await admin.rpc('finish_tray', { p_user_id: caller.id, p_tray_id: trayId });
         if (finished.error) throw finished.error;
         saved = finished.data === true;
@@ -84,10 +82,7 @@ Deno.serve(async (req) => {
       if (!saved) {
         // abandon_tray leaves a saved tray alone, in case finish_tray worked but its answer was
         // lost. Only a tray that is really abandoned loses its photo.
-        const { data: abandoned, error: abandonError } = await admin.rpc('abandon_tray', {
-          p_tray_id: trayId,
-          p_settled: upload !== 'unknown',
-        });
+        const { data: abandoned, error: abandonError } = await admin.rpc('abandon_tray', { p_tray_id: trayId });
         if (abandonError) logFailure('abandon_tray', abandonError);
         else if (abandoned === true && (await removePhotos([path]))) await settle();
       }

@@ -25,10 +25,10 @@ export async function settle(): Promise<void> {
 const UPLOAD_TIMEOUT_MS = 30_000;
 
 /**
- * Stores a new photo, never replacing one. Cancelled after 30 seconds.
- * `unknown`: no clear answer came back, so the photo may still arrive.
+ * Stores a new photo, never replacing one. Gives up after 30 seconds. An upload that carries on
+ * after that is refused by the database once its tray is abandoned (guard_tray_photo).
  */
-export async function storePhoto(path: string, photo: Uint8Array): Promise<'stored' | 'refused' | 'unknown'> {
+export async function storePhoto(path: string, photo: Uint8Array): Promise<boolean> {
   const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   try {
     const response = await fetch(`${url}/storage/v1/object/${BUCKET}/${path}`, {
@@ -44,12 +44,11 @@ export async function storePhoto(path: string, photo: Uint8Array): Promise<'stor
       signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     });
     await response.body?.cancel();
-    if (response.ok) return 'stored';
-    logFailure('upload', { code: String(response.status) });
-    return response.status < 500 && response.status !== 408 ? 'refused' : 'unknown';
+    if (!response.ok) logFailure('upload', { code: String(response.status) });
+    return response.ok;
   } catch {
     logFailure('upload', { code: 'no_answer' });
-    return 'unknown';
+    return false;
   }
 }
 

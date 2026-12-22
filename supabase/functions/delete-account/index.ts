@@ -6,8 +6,8 @@ import { removePhotos, sweepLater } from '../_shared/photos.ts';
 // 1. Freeze (begin_account_deletion): record the deletion intent, freeze the profile if there is
 //    one, cancel pending analytics and revoke every session. From here the account can't join,
 //    can't see its name and can't refresh its token.
-// 2. Remove every photo under the account's prefix, waiting for uploads already under way, and
-//    confirm none are left.
+// 2. Close any upload under way, so that it can no longer complete, then remove every photo under
+//    the account's prefix and confirm none are left.
 // 3. Remove the Auth user. This cascades to the profile, the used invite, the trays and the outbox.
 // 4. Answer { status: deleted } only after confirming the Auth user is gone (Codex finding 3).
 //    Anything else is an error, and the app says deletion is unconfirmed.
@@ -46,24 +46,19 @@ async function lookUp(userId: string): Promise<Lookup> {
   return data.user ? 'exists' : 'gone';
 }
 
-const PHOTO_DEADLINE_MS = 40_000;
+const MAX_BATCHES = 50;
 
-/** True once the frozen account has no photos and no upload still under way. */
+/** True once the frozen account has no photos. account_photos also closes uploads under way. */
 async function purgePhotos(userId: string): Promise<boolean> {
-  const deadline = Date.now() + PHOTO_DEADLINE_MS;
-  while (Date.now() < deadline) {
+  for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
     const { data, error } = await admin.rpc('account_photos', { p_user_id: userId });
     if (error) {
       logFailure('account_photos', error);
       return false;
     }
-    const { uploading, paths } = data as { uploading: boolean; paths: string[] };
-    if (!uploading && paths.length === 0) return true;
-    if (paths.length > 0) {
-      if (!(await removePhotos(paths))) return false;
-    } else {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
+    const paths = (data ?? []) as string[];
+    if (paths.length === 0) return true;
+    if (!(await removePhotos(paths))) return false;
   }
   return false;
 }

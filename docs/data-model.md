@@ -503,7 +503,7 @@ Deletion:
 - Only cleanup operations delete objects, through the Storage API, and the cleanup service may list keys within its scope to check its work.
 - See privacy-rules.md for the order of steps.
 - **Sweep (slice 02a).** `photos_to_purge` compares Storage with `trays` and lists every photo that nothing may keep: its tray is gone, being deleted or past its cutoff, its upload died, or its owner is being deleted. `save-tray`, `delete-tray`, `photo-urls` and `delete-account` run it after answering. A database job also checks every five minutes and, if anything is waiting, calls `sweep-photos`, so nothing depends on somebody using the app.
-- **Late uploads.** `save-tray` cancels an upload after 30 seconds. If Storage gave no clear answer, the hidden row stays for ten minutes from the reservation (`upload_settled` = false), because the photo could still arrive. Account deletion isn't confirmed until then, and the sweep removes the photo if it does arrive.
+- **Late uploads.** A trigger on `storage.objects` (`guard_tray_photo`) lets a photo into `tray-photos` only while its tray is `uploading`. It runs in the transaction in which Storage records a finished upload and locks the tray's row until that commits. Once a tray is abandoned or deleted, or its account is being deleted, an upload still running can't complete, however late, and Storage removes its bytes. `account_photos` closes an account's uploads before listing its photos, so an empty list stays empty.
 - The account cleanup job keeps a stalled account, frozen, until its photos are gone.
 
 ## Required pgTAP and integration tests
