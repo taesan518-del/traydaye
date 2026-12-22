@@ -3,7 +3,6 @@
 ## Open guesses
 1. `bite` identifies the tray by its `log_id` correlation ID, not the database `tray_id`, so no database keys go to PostHog.
 2. `hall_visit` and `invite` are reported by the app to the authenticated `track` Edge Function. All seven events go through the server outbox (`analytics_delivery` in data-model.md).
-3. A `sign_up` from before the pilot keeps its real sign-up time as `timestamp`, and its `pilot_day` is 1.
 
 ## Collection boundary
 
@@ -48,6 +47,7 @@ No events are sent outside the pilot dates.
 Sign-ups before the pilot (San, 22 Dec 2026): most members join during onboarding, before 18 January 2027.
 - Their `sign_up` is queued as usual and stays in the outbox, unsent.
 - It is sent when the pilot window opens, and it is not dropped.
+- It keeps its real sign-up time as `timestamp`, and its `pilot_day` is 1 (San confirmed, 22 Dec 2026).
 - Those members count as eligible from week 1.
 - Account deletion before the window opens cancels it like any pending event.
 

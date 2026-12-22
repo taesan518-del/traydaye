@@ -120,14 +120,18 @@ expect "the used invite is gone" '0' "$(sql "select count(*) from public.cohort_
 expect "signing in again finds no account" 'otp_disabled' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
 
-# Rate limit: 5 failed guesses per client per 15 minutes ------------------------------------
+# Rate limit: 30 failed guesses per client per 15 minutes -----------------------------------
 sql "delete from private.invite_failures" >/dev/null
 CODE2=$(sql "select private.issue_invite('Kim', now() + interval '1 hour')")
-for n in 2 3 4 5 6; do
-  post $R "$KEY" '{"action":"check","code":"ZZZZZ9999%s"}' "$n" >/dev/null
+# 29 failed guesses, then the 30th is still answered and the next is limited.
+for n in $(seq 10 38); do
+  post $R "$KEY" '{"action":"check","code":"ZZZZZ999%s"}' "$n" >/dev/null
 done
+expect "the 30th failed guess is still answered, not limited" '"invalid_invite"' \
+  "$(post $R "$KEY" '{"action":"check","code":"ZZZZZ99939"}')"
+
 CHECK2=$(printf '{"action":"check","code":"%s"}' "$CODE2")
-expect "a sixth check is refused with 429" '429' \
+expect "the next check is refused with 429" '429' \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL$R" -H 'Content-Type: application/json' -d "$CHECK2")"
 expect "a valid code is refused while limited" '"rate_limited"' \
   "$(post $R "$KEY" '{"action":"check","code":"%s"}' "$CODE2")"

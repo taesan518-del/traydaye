@@ -16,7 +16,7 @@ import { admin, callerFrom, clientKey, json, logFailure, readBody } from '../_sh
 //
 // Missing, used and expired codes all give invalid_invite.
 //
-// Every action goes through check_invite, which allows 5 failed guesses per client (a keyed hash
+// Every action goes through check_invite, which allows 30 failed guesses per client (a keyed hash
 // of the caller's IP) per 15 minutes. While a client is limited, every action answers
 // { status: rate_limited } with HTTP 429, whatever the code.
 

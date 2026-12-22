@@ -29,7 +29,7 @@ function httpStatus(error: unknown): number | null {
 
 async function redeemInvite(body: Record<string, string>): Promise<RedeemResponse> {
   const { data, error } = await supabase.functions.invoke<RedeemResponse>('redeem-invite', { body });
-  // Too many failed invite guesses from this network: 5 per 15 minutes.
+  // Too many failed invite guesses from this network: 30 per 15 minutes.
   if (httpStatus(error) === 429) return { status: 'rate_limited' };
   if (error || !data) throw error ?? new Error('redeem-invite returned no data');
   return data;

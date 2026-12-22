@@ -1,6 +1,6 @@
--- Invite checks are rate-limited: 5 failed attempts per client per 15 minutes.
+-- Invite checks are rate-limited: 30 failed attempts per client per 15 minutes.
 begin;
-select plan(19);
+select plan(16);
 
 -- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
 -- Everything here is rolled back at the end.
@@ -36,20 +36,22 @@ set local role service_role;
 select is(public.check_invite('client-a', 'abcde-23456'),
   '{"status":"valid","display_name":"Sam"}'::jsonb, 'a valid code passes and returns its name');
 
--- Four unknown codes, then the fifth hits the limit.
-select is(public.check_invite('client-a', 'ZZZZZ99991') ->> 'status', 'invalid_invite', 'failure 1');
-select is(public.check_invite('client-a', 'ZZZZZ99992') ->> 'status', 'invalid_invite', 'failure 2');
-select is(public.check_invite('client-a', 'ZZZZZ99993') ->> 'status', 'invalid_invite', 'failure 3');
-select is(public.check_invite('client-a', 'ZZZZZ99994') ->> 'status', 'invalid_invite', 'failure 4');
-select is(public.check_invite('client-a', 'ZZZZZ99995') ->> 'status', 'invalid_invite', 'failure 5');
+-- 29 unknown codes are refused normally, the 30th too, and then the limit is reached.
+select is(
+  (select count(*)::int
+   from generate_series(1, 29) as g(n)
+   where public.check_invite('client-a', 'ZZZZZ' || lpad(n::text, 5, '9')) ->> 'status' = 'invalid_invite'),
+  29, 'failures 1 to 29 are refused as invalid, not limited');
+select is(public.check_invite('client-a', 'ZZZZZ88888') ->> 'status', 'invalid_invite',
+  'failure 30 is still refused as invalid, not limited');
 select is(public.check_invite('client-a', 'ABCDE23456'),
   '{"status":"rate_limited"}'::jsonb,
-  'after 5 failures even a valid code is refused, and its name is not revealed');
+  'after 30 failures even a valid code is refused, and its name is not revealed');
 select is(public.check_invite('client-a', 'ZZZZZ99996') ->> 'status', 'rate_limited',
   'further guesses are refused');
 
 reset role;
-select is((select count(*)::int from private.invite_failures), 5,
+select is((select count(*)::int from private.invite_failures), 30,
   'refusals while limited are not recorded as more failures');
 set local role service_role;
 
