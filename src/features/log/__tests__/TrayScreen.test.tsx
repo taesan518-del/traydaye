@@ -1,0 +1,69 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import type { useEffect } from 'react';
+import { Alert } from 'react-native';
+
+import TrayScreen from '../../../../app/(tabs)/log/tray/[id]';
+import { deleteTray, fetchTray } from '../api';
+import { DELETE_TRAY_UNCONFIRMED, PHOTO_EXPIRED, PHOTO_EXPIRING } from '../messages';
+
+const mockDismissTo = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ dismissTo: mockDismissTo }),
+  useLocalSearchParams: () => ({ id: 't1' }),
+  useFocusEffect: (effect: () => void) => jest.requireActual<{ useEffect: typeof useEffect }>('react').useEffect(effect, [effect]),
+}));
+jest.mock('expo-image', () => {
+  const { View } = jest.requireActual('react-native');
+  return { Image: Object.assign((props: object) => <View {...props} />, { clearMemoryCache: jest.fn() }) };
+});
+jest.mock('../api', () => ({
+  fetchTray: jest.fn(),
+  deleteTray: jest.fn(),
+  fetchPhotoLinks: jest.fn(async () => ({ t1: { uri: 'u', expiresAt: Date.now() + 60_000 } })),
+}));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
+
+const tray = {
+  id: 't1',
+  procedure_category: 'endo',
+  tray_date: '2026-12-23',
+  check_cutoff_at: '2999-01-01T00:00:00Z',
+  photo_purged_at: null,
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+    buttons?.find((button) => button.text === 'Delete')?.onPress?.();
+  });
+});
+
+it('shows a tray, and only leaves once its deletion is confirmed', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue(tray);
+  (deleteTray as jest.Mock).mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(undefined);
+  await render(<TrayScreen />);
+  expect(await screen.findByTestId('tray-photo')).toBeTruthy();
+  expect(screen.getByText('23 December 2026')).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId('delete-tray'));
+  expect(await screen.findByText(DELETE_TRAY_UNCONFIRMED)).toBeTruthy();
+  expect(screen.queryByTestId('tray-photo')).toBeNull();
+  expect(mockDismissTo).not.toHaveBeenCalled();
+
+  await fireEvent.press(screen.getByTestId('delete-tray'));
+  expect(mockDismissTo).toHaveBeenCalledWith('/log');
+});
+
+it('explains a photo that passed its 24 hours, even if it has a link', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, check_cutoff_at: '2020-01-01T00:00:00Z' });
+  await render(<TrayScreen />);
+  // Not called deleted until the server has confirmed it.
+  expect(await screen.findByText(PHOTO_EXPIRING)).toBeTruthy();
+  expect(screen.queryByTestId('tray-photo')).toBeNull();
+});
+
+it('says the photo was deleted once the server has confirmed it', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, photo_purged_at: '2026-12-24T00:00:00Z' });
+  await render(<TrayScreen />);
+  expect(await screen.findByText(PHOTO_EXPIRED)).toBeTruthy();
+});

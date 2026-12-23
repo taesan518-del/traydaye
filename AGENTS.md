@@ -33,6 +33,9 @@ A task is not done until all of these pass.
 9. No new library without a reason written in the review request.
 10. Build open sign-up only in the open sign-up slice, and member search only in the friends slice, as docs/spec.md describes them. Nobody becomes friends automatically.
 11. Do not build: Explore, "add me" links, extra privacy settings, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
+12. Pilot members keep their accounts, trays, totals and friends when the app is released. The App Store release uses the same bundle ID (`com.traydaye.app`) and the same hosted Supabase project as the pilot.
+13. No real member joins the hosted app until open sign-up is live. From the first real member on, never reset or replace the hosted database. Every migration must keep existing member data, and be tested against a database that already has members and trays.
+14. Upload a new TestFlight build before the current one reaches 90 days.
 
 ## Working agreement
 - One slice per branch, slice/NN-short-name, in small commits.

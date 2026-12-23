@@ -104,7 +104,9 @@ A block deletes any pending or accepted friendship in the same transaction. Unbl
 |---|---|---|
 | id | uuid PK | |
 | owner_id | uuid | |
-| procedure_category | enum | `exam_hygiene`, `restorative`, `endodontic`, `extraction_surgical`, `prosthodontic`, `other` |
+| procedure_category | enum | one of the ten categories listed under "What slice 02a built" |
+| tray_date | date | the member's own calendar day, today or earlier |
+| save_key | uuid | unique per owner; makes a repeated save harmless |
 | intent | enum `private`, `share` | fixed at capture |
 | status | enum | `uploading`, `checking`, `private`, `shared`, `blocked`, `check_failed`, `deleting` |
 | created_at | timestamptz | |
@@ -131,7 +133,17 @@ Every photo is checked, whatever its intent:
    - The owner is notified in the app.
 6. Retries stop if the tray is being deleted, quarantined or its account frozen.
 
-The status can never be set by writing it directly. There is no caption and no client-supplied path. Category totals count the owner's saved logs by `saved_at`, including blocked, failed and purged ones.
+The status can never be set by writing it directly. There is no caption and no client-supplied path. Category totals count the owner's saved logs by `tray_date`, including blocked, failed and purged ones.
+
+#### What slice 02a built
+San approved the ten categories on 23 Dec 2026. The rest follows the contract above, with these differences until later slices:
+- **`procedure_category`** is `exam`, `scale_clean`, `filling`, `endo`, `extraction`, `crown_bridge`, `denture`, `implant`, `kids` or `other`.
+- **`tray_date` (date)** is the calendar day in the member's own time zone, today or earlier. The calendar, weeks and yearly totals use it, not `saved_at`. It is a plain date, so travel never moves a tray to another day.
+- **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray, and repeating one whose tray was deleted is refused.
+- **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
+- **No privacy check exists yet**, so every saved tray stays `checking`. The cutoff applies as written: 24 hours after saving the photo gets no link and is deleted, and the log entry stays.
+- **Totals** come from `my_log(month)`, which runs as the caller under RLS. Weeks run Monday to Sunday. They are counted over all time and are never reset, but deleting the only tray in a week removes that week.
+- **Locking:** a tray operation shares a lock on its owner's `auth.users` row, which account deletion takes exclusively, and then locks the tray. A tray is therefore never saved in a frozen account.
 
 ### privacy_checks
 | column | type | notes |
@@ -274,7 +286,7 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-These five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026.
+The first five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026. The last two came with slice 02a.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
 - None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
@@ -318,7 +330,7 @@ Links an invite to the one email address currently signing up with it, so an inv
 | email_hash | bytea unique | SHA-256 hash of the address |
 | reserved_at | timestamptz | when this sign-up last started |
 
-- **Kept:** until the person joins or starts deletion, the address is corrected or moves to another invite, or the invite is removed. Otherwise the cleanup job removes it after an hour, once its unverified account is gone.
+- **Kept:** until the person joins or starts deletion, a send fails and leaves no unverified account, the address is corrected or moves to another invite, or the invite is removed. Otherwise the cleanup job removes it after an hour, once its unverified account is gone.
 
 #### code_sends
 Reserves each invite email before Auth is asked to send it, so an address gets at most one a minute, even from overlapping requests.
@@ -330,6 +342,25 @@ Reserves each invite email before Auth is asked to send it, so an address gets a
 | reserved_at | timestamptz | |
 
 - **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once.
+
+#### deleted_saves
+Remembers which saves were deleted, so a late copy of a save can't bring its tray back.
+
+| column | type | notes |
+|---|---|---|
+| owner_id | uuid FK auth.users, CASCADE | composite PK with save_key |
+| save_key | uuid | the random key of the deleted save; nothing about the tray |
+
+- **Kept:** until the account is deleted.
+
+#### photo_sweeper
+One row that lets the scheduled job call `sweep-photos`. It holds nothing about members.
+
+| column | type | notes |
+|---|---|---|
+| project_url | text | the project's own address, recorded by `save-tray` before any photo can exist |
+| token | uuid null | proves the call came from the job; works once |
+| token_expires_at | timestamptz null | two minutes after the token was made |
 
 ### Account and invite locking
 Current code only. The open sign-up slice keeps the three-step rule and replaces the invite rows of the table.
@@ -368,7 +399,7 @@ Not built yet.
 - **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username is taken", and nothing about who has it. It becomes free again when its account is deleted.
 - **Kept from the current code:** at most one code email a minute per address, removal of unfinished accounts after an hour, and `account_deletions`.
 - **Removed by a new migration:** `cohort_invites`, `invite_failures`, `issued_invite_codes` and `pending_signups`.
-- **Accounts made with invites** are local test accounts only, so they are cleared rather than converted.
+- **Accounts made with invites** exist only in local databases, because no real member joins the hosted app until open sign-up is live. They are cleared from the local database only, never by a migration that would delete members on the hosted project.
 
 ## Friends slice
 Not built yet. It comes after open sign-up.
@@ -399,7 +430,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
-| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
+| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
 | privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
@@ -415,6 +446,8 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | issued_invite_codes | Invite check only | Trigger on a new invite | None | None |
 | account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
 | pending_signups | Sign-up and cleanup operations | Sign-up start | Sign-up start | Sign-up start, redemption, deletion service and cleanup; invite cascade |
+| deleted_saves | Save operation only | Tray deletion | None | Account cascade only |
+| photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
 | code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release and cleanup |
 
 `bite_counts`:
@@ -432,7 +465,9 @@ These run as definer or with the service role. Each reads only what is listed he
 | `bite_counts(tray_ids)` | the helper, bites, blocks | nothing | a count for each visible tray |
 | `set_bite(tray_id, on, app_version, platform)` | the helper, bites, the tray's `log` row in analytics_delivery (for `log_id`) | bites, the `bite` outbox row | nothing |
 | `photo-urls` (Edge) | the helper, trays | nothing | signed URLs (see Storage) |
-| `save-tray` (Edge) | the caller's `uploading` tray and its object | trays, privacy_checks, the `log` outbox row | the saved status |
+| `save-tray` (Edge) | the caller's `uploading` tray and its object | trays, the object, privacy_checks, the `log` outbox row | the saved status and tray ID |
+| `delete-tray` (Edge) | the caller's tray and its object | trays, the object | whether it is confirmed gone |
+| `my_log(month)` | the caller's trays, under RLS | nothing | totals, days, yearly categories and recent categories |
 | `privacy-check` and its recovery and expiry jobs (Edge) | the tray, its object, privacy_checks, the tray's `log` row (for `log_id` and build details) | trays, privacy_checks, the `share` outbox row, purge requests | nothing to clients |
 | wave operation | friendships, blocks, wave_cooldowns, profiles (live status) | waves, wave_cooldowns, the `wave` outbox row | nothing |
 | `search_members(query)` | profiles, blocks | nothing | id, name, username and equipped outfit of up to 20 matches |
@@ -452,7 +487,7 @@ Bucket and keys:
 
 Upload:
 - The bucket limits uploads to JPEG and at most 1 MB.
-- The only client INSERT allowed is one upload, by the authenticated owner, into the empty key of their own `uploading` tray.
+- Clients have no INSERT. The app sends the photo to `save-tray`, which checks it before it is stored, reserves the tray, uploads once to its empty key and saves it. (Changed in slice 02a from one direct client upload: nothing unchecked is ever stored.)
 - Clients have no UPDATE, upsert, DELETE, copy, move, listing or direct download. Nothing can overwrite a stored photo, not even its owner.
 - `save-tray` validates the file before the log is saved (see trays). `privacy-check` only reads files that passed.
 
@@ -467,6 +502,9 @@ Reading and URLs:
 Deletion:
 - Only cleanup operations delete objects, through the Storage API, and the cleanup service may list keys within its scope to check its work.
 - See privacy-rules.md for the order of steps.
+- **Sweep (slice 02a).** `photos_to_purge` compares Storage with `trays` and lists every photo that nothing may keep: its tray is gone, being deleted or past its cutoff, its upload died, or its owner is being deleted. `save-tray`, `delete-tray`, `photo-urls` and `delete-account` run it after answering. A database job also checks every five minutes and, if anything is waiting, calls `sweep-photos`, so nothing depends on somebody using the app.
+- **Late uploads.** A trigger on `storage.objects` (`guard_tray_photo`) lets a photo into `tray-photos` only while its tray is `uploading`. It runs in the transaction in which Storage records a finished upload and locks the tray's row until that commits. Once a tray is abandoned or deleted, or its account is being deleted, an upload still running can't complete, however late, and Storage removes its bytes. `account_photos` closes an account's uploads before listing its photos, so an empty list stays empty.
+- The account cleanup job keeps a stalled account, frozen, until its photos are gone.
 
 ## Required pgTAP and integration tests
 

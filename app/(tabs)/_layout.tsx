@@ -8,7 +8,7 @@ export default function TabsLayout() {
   return (
     <Tabs>
       <Tabs.Screen name="hall" options={{ title: 'Hall', tabBarButtonTestID: 'tab-hall' }} />
-      <Tabs.Screen name="log" options={{ title: 'Log', tabBarButtonTestID: 'tab-log' }} />
+      <Tabs.Screen name="log" options={{ title: 'Log', headerShown: false, tabBarButtonTestID: 'tab-log' }} />
       <Tabs.Screen name="me" options={{ title: 'Me', headerShown: false, tabBarButtonTestID: 'tab-me' }} />
     </Tabs>
   );

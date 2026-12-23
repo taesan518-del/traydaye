@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { clearTemporaryPhotos } from '@/features/log/preparePhoto';
+import { forgetPhotos } from '@/features/log/TrayPhoto';
 import { supabase } from '@/lib/supabase';
 
 import { fetchAccountState } from './api';
@@ -52,6 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    // Whatever an earlier run of the app was interrupted in the middle of.
+    clearTemporaryPhotos();
     supabase.auth
       .getSession()
       .then(({ data }) => {
@@ -64,8 +68,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       setSessionLoaded(true);
-      // However the session ended (sign-out, deletion, expiry), forget the invite and email.
-      if (!next) setPendingInvite(null);
+      // However the session ended (sign-out, deletion, expiry), forget the invite, email and photos.
+      if (!next) {
+        setPendingInvite(null);
+        forgetPhotos();
+        clearTemporaryPhotos();
+      }
     });
     return () => {
       active = false;

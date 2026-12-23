@@ -465,7 +465,12 @@
   // verifies the user itself for its signed-in actions. delete-account always needs a JWT.
   "functions": {
     "redeem-invite": { "verify_jwt": false },
-    "delete-account": { "verify_jwt": true }
+    "delete-account": { "verify_jwt": true },
+    "save-tray": { "verify_jwt": true },
+    "delete-tray": { "verify_jwt": true },
+    "photo-urls": { "verify_jwt": true },
+    // Called by the database with a one-time token that it checks itself.
+    "sweep-photos": { "verify_jwt": false }
   },
 
   "edge_runtime": {

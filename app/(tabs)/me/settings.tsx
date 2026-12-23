@@ -28,7 +28,7 @@ export default function SettingsScreen() {
   function confirmDelete() {
     Alert.alert(
       'Delete your account?',
-      "This removes your profile straight away. To come back, you'll need a new invite from San.",
+      "This removes your profile, trays and photos straight away. To come back, you'll need a new invite from San.",
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void onDelete() },
@@ -39,7 +39,7 @@ export default function SettingsScreen() {
   return (
     <Screen testID="settings-screen" underHeader>
       <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
-      <Body>Deleting your account removes your profile and signs you out on every device.</Body>
+      <Body>Deleting your account removes your profile, trays and photos, and signs you out on every device.</Body>
       <ErrorText testID="delete-error">{unconfirmed ? DELETE_UNCONFIRMED_MESSAGE : null}</ErrorText>
       <Button
         title={unconfirmed ? 'Try deleting again' : 'Delete account'}

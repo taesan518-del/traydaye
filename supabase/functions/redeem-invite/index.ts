@@ -1,4 +1,5 @@
 import { admin, callerFrom, clientKey, json, logFailure, readBody } from '../_shared/http.ts';
+import { mustRelease, sendOutcome } from '../_shared/send.ts';
 
 // The only way to create a TrayDaye account (docs/data-model.md, cohort_invites > Redemption).
 //
@@ -42,11 +43,6 @@ type Prepared =
   | { status: 'invalid_invite' | 'rate_limited' };
 
 type Bound = { status: 'ok' | 'superseded' | 'invalid_invite' };
-
-/** Auth answered that it failed. After a timeout or lost connection the email may still have gone. */
-function definitelyNotSent(status: number | undefined): boolean {
-  return status !== undefined && status >= 400 && ![408, 502, 503, 504].includes(status);
-}
 
 async function checkInvite(key: string, code: string): Promise<Check> {
   const { data, error } = await admin.rpc('check_invite', { p_client_key: key, p_code: code });
@@ -100,17 +96,16 @@ Deno.serve(async (req) => {
 
         // The user stays unconfirmed until they enter the code from this email.
         const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
-        if (inviteError?.code === 'email_exists') {
-          // Confirmed between prepare_signup and here.
-          return json(200, { status: 'started', email: 'client' });
+        const outcome = sendOutcome(inviteError, Boolean(invited?.user));
+        if (mustRelease(outcome)) {
+          // Nothing was sent: forget the hashed address now. An unknown outcome runs out by itself.
+          const { error } = await admin.rpc('release_signup_send', { p_send_id: plan.send_id });
+          if (error) logFailure('release_send', error);
         }
-        if (inviteError || !invited.user) {
+        // Verified between prepare_signup and here.
+        if (outcome === 'already_verified') return json(200, { status: 'started', email: 'client' });
+        if (outcome !== 'sent' || !invited.user) {
           logFailure('invite_user', inviteError);
-          // Otherwise the reservation runs out by itself after a minute.
-          if (definitelyNotSent(inviteError?.status)) {
-            const { error } = await admin.rpc('release_signup_send', { p_send_id: plan.send_id });
-            if (error) logFailure('release_send', error);
-          }
           return json(500, { error: 'server_error' });
         }
         const { data: bound, error: bindError } = await admin.rpc('bind_signup', {

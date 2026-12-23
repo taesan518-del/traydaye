@@ -13,6 +13,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { colors, radius, spacing, type } from '@/theme';
+
 // Plain placeholder components. The visual design arrives in a later slice.
 
 /**
@@ -50,6 +52,14 @@ export function Screen({
 export function Title({ children }: { children: ReactNode }) {
   return (
     <Text style={styles.title} accessibilityRole="header">
+      {children}
+    </Text>
+  );
+}
+
+export function Heading({ children }: { children: ReactNode }) {
+  return (
+    <Text style={type.heading} accessibilityRole="header">
       {children}
     </Text>
   );
@@ -108,7 +118,7 @@ export function Button({
       style={[styles.button, styles[kind], inactive && styles.inactive]}
     >
       {busy ? (
-        <ActivityIndicator color={kind === 'secondary' ? '#222' : '#fff'} />
+        <ActivityIndicator color={kind === 'secondary' ? colors.onSurface : colors.onPrimary} />
       ) : (
         <Text style={[styles.buttonText, kind === 'secondary' && styles.secondaryText]}>{title}</Text>
       )}
@@ -125,29 +135,29 @@ export function Loading() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#fff' },
+  safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
-  content: { padding: 24, gap: 16 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
-  title: { fontSize: 28, fontWeight: '600', color: '#111' },
-  body: { fontSize: 16, lineHeight: 22, color: '#333' },
-  error: { fontSize: 15, lineHeight: 21, color: '#b00020' },
+  content: { padding: spacing.xl, gap: spacing.lg },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
+  title: type.title,
+  body: type.body,
+  error: type.error,
   field: { gap: 6 },
-  label: { fontSize: 14, color: '#555' },
+  label: type.small,
   input: {
     borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
+    borderColor: colors.border,
+    borderRadius: radius,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
     fontSize: 18,
-    color: '#111',
+    color: colors.heading,
   },
-  button: { borderRadius: 8, paddingVertical: 14, alignItems: 'center' },
-  primary: { backgroundColor: '#1f5fbf' },
-  secondary: { backgroundColor: '#eee' },
-  danger: { backgroundColor: '#b00020' },
+  button: { borderRadius: radius, paddingVertical: 14, alignItems: 'center' },
+  primary: { backgroundColor: colors.primary },
+  secondary: { backgroundColor: colors.surface },
+  danger: { backgroundColor: colors.danger },
   inactive: { opacity: 0.5 },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
-  secondaryText: { color: '#222' },
+  buttonText: { color: colors.onPrimary, fontSize: 16, fontWeight: '600' },
+  secondaryText: { color: colors.onSurface },
 });

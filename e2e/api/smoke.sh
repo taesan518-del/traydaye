@@ -70,7 +70,7 @@ latest_otp() { # EMAIL
 
 # Locally every caller shares one gateway address, so start and end with a clean rate limit.
 sql "delete from private.invite_failures" >/dev/null
-trap 'sql "delete from private.invite_failures" >/dev/null' EXIT
+trap 'sql "delete from private.invite_failures; drop trigger if exists smoke_verify on private.code_sends; drop function if exists private.smoke_verify()" >/dev/null 2>&1' EXIT
 
 CODE=$(sql "select private.issue_invite('Robin', now() + interval '1 hour')")
 DASHED=$(echo "${CODE:0:5}-${CODE:5}" | tr '[:upper:]' '[:lower:]')
@@ -113,6 +113,20 @@ expect "a typo corrected to a verified address uses the normal sign-in code" '"e
   "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE4" "$EMAIL")"
 expect "and leaves no unverified account for the typo" '0' "$(sql "select count(*) from auth.users where email = '$TYPO'")"
 sql "delete from public.cohort_invites where code = '$CODE4'" >/dev/null
+# An address verified in the moment between our check and Auth's: a temporary local trigger plays
+# the race. Auth then answers email_exists, sends nothing, and the hashed address must go at once.
+CODE5=$(sql "select private.issue_invite('Mo', now() + interval '1 hour')")
+RACE="race$(date +%s)$RANDOM@example.test"
+sql "insert into auth.users (instance_id, id, email, aud, role, confirmation_token, recovery_token, email_change_token_new, email_change, created_at, updated_at) values ('00000000-0000-0000-0000-000000000000', gen_random_uuid(), '$RACE', 'authenticated', 'authenticated', '', '', '', '', now(), now());
+create function private.smoke_verify() returns trigger language plpgsql security definer set search_path = '' as \$f\$ begin update auth.users set email_confirmed_at = now() where private.email_hash(email) = new.email_hash; return new; end \$f\$;
+create trigger smoke_verify after insert on private.code_sends for each row execute function private.smoke_verify();" >/dev/null
+expect "an address verified during the send uses the normal sign-in code" '"email":"client"' \
+  "$(post $R "$KEY" '{"action":"start","code":"%s","email":"%s"}' "$CODE5" "$RACE")"
+sql "drop trigger if exists smoke_verify on private.code_sends; drop function if exists private.smoke_verify()" >/dev/null
+expect "and its hash is not kept" '0' \
+  "$(sql "select (select count(*) from private.code_sends where email_hash = private.email_hash('$RACE')) + (select count(*) from private.pending_signups where email_hash = private.email_hash('$RACE'))")"
+sql "delete from auth.users where email = '$RACE'; delete from public.cohort_invites where code = '$CODE5'" >/dev/null
+
 expect "and Auth sends it" '{}' \
   "$(post /auth/v1/otp "$KEY" '{"email":"%s","create_user":false}' "$EMAIL")"
 

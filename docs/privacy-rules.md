@@ -8,6 +8,7 @@
 
 Before capture:
 - The camera screen shows "Set-ups only, before the patient comes in". Camera only.
+- **Slice 02a only:** development and test builds have a photo library picker in place of the camera (San, 23 Dec 2026). It is left out of every other build when the app is built, and slice 02b replaces it.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
 - Use only the fixed fields in data-model.md.
 - **Names now:** display names are first names San enters on the invite. Members can't edit them.
@@ -151,6 +152,7 @@ What happens next:
 The notice must describe:
 - That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.
 - Database and photo storage hosted in Sydney.
+- That a member's account, trays, totals and friends carry over from the pilot to the released app. This line must be in the notice before any real member joins.
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 

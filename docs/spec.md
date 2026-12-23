@@ -10,7 +10,7 @@ Question it answers: will new graduates keep logging and sharing tray set-ups wi
 - Camera with the reminder "Set-ups only, before the patient comes in"
 - Two buttons: Log (private) and Log & share
 - Privacy AI check on every photo (faces, screens, names, X-rays); nothing is shared until it passes, and failing photos are deleted
-- Private log with simple counts by procedure category
+- Private log: a month calendar of trays, total trays, total weeks logged, and simple counts by procedure category
 - Friends feed with the Bite reaction (outline molar that becomes a bitten, filled tooth)
 - Static hall: friends' avatars hold their latest shared tray, a "new" marker, real waves only
 - Hidden achievements awarded by San by hand, each unlocking one outfit item
@@ -21,6 +21,32 @@ Question it answers: will new graduates keep logging and sharing tray set-ups wi
 
 ## Not in the pilot
 Explore, "add me" links, automatic friendships, extra privacy settings, cosmetic shop, profile themes, gallery uploads, long captions, AI instrument identification, advanced stats and recaps, comments, catch-up mode, live hall movement, randomised gestures, automatic achievement engine, full moderation tools, dashboards, in-app purchases.
+
+## From pilot to App Store
+San's decision, 23 Dec 2026. Pilot members keep their accounts, trays, totals and friends when the app is released.
+- The App Store release uses the same bundle ID, `com.traydaye.app`, and the same hosted Supabase project as the pilot.
+- No real member joins the hosted app until open sign-up is live. From the first real member on, the hosted database is never reset or replaced. Every migration must keep existing member data, and be tested against a database that already has members and trays.
+- A new TestFlight build is uploaded before the current one reaches 90 days.
+- The existing deletion and photo expiry rules stay the same.
+- Whether to measure anything after the pilot is a later decision.
+
+**Before the first TestFlight upload:** register `com.traydaye.app` with Apple.
+
+**Before any real member joins:**
+- Test on the hosted project that late photo uploads are blocked.
+- Add the line to the privacy notice that members' data carries over to the released app.
+
+## Slice 02b additions
+San's decisions, 23 Dec 2026. As well as the camera and the privacy check, 02b:
+- keeps photos that pass the check
+- queues the `log` event, following analytics-events.md
+- removes the photo library picker completely
+- adds a migration test against a database that already has members and trays
+- checks on the server that a photo can be displayed
+- shows the owner a one-time notice when a photo has been deleted
+
+## Edit a tray slice
+San's decision, 23 Dec 2026. A small slice, finished before launch. Members can edit the category and the date of a saved tray. The date can't be in the future. Totals and the calendar update to match.
 
 ## Open sign-up and friends
 San's decision, 23 Dec 2026.
@@ -33,6 +59,11 @@ San's decision, 23 Dec 2026.
 3. They enter their full name (first and last) and choose a username nobody else has.
 
 There is no invite code. Returning members use the first two steps only. The app doesn't check that a member is a dentist.
+
+### Sharing slice
+San's decision, 23 Dec 2026.
+- Each member can share at most 2 trays a day.
+- Private logs are unlimited.
 
 ### Friends slice
 - **Search:** members find each other by first name, last name, full name or username. The start of a name is enough, so "Min" finds Mina. Results show name, username and avatar.
