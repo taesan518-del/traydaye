@@ -58,7 +58,7 @@ delete from public.trays;
 -- 3: save, delete, replay -------------------------------------------------------------------------
 create temp table gone as select (pg_temp.reserve('03') ->> 'tray_id')::uuid as id;
 select pg_temp.put(id) from gone;
-select public.finish_tray(:'a', id) from gone;
+select public.finish_tray(:'a', id, '1.0.0', 'ios') from gone;
 select public.begin_tray_deletion(:'a', id) from gone;
 select pg_temp.remove(id) from gone;
 select public.settle_trays();

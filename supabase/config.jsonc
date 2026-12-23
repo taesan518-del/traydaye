@@ -470,7 +470,8 @@
     "delete-tray": { "verify_jwt": true },
     "photo-urls": { "verify_jwt": true },
     // Called by the database with a one-time token that it checks itself.
-    "sweep-photos": { "verify_jwt": false }
+    "sweep-photos": { "verify_jwt": false },
+    "privacy-check": { "verify_jwt": false }
   },
 
   "edge_runtime": {

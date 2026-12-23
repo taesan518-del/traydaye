@@ -1,7 +1,7 @@
 -- trays and tray-photos: only the owner reads their own saved trays, and no client writes anything.
 -- Friendships and blocks don't exist yet, so "stranger" stands for every other member here.
 begin;
-select plan(51);
+select plan(54);
 delete from auth.users;
 -- Local photos too, e.g. from Maestro runs. Rolled back like everything else.
 set local storage.allow_delete_query = 'true';
@@ -42,10 +42,11 @@ select ok(not has_function_privilege('authenticated', 'private.request_photo_swe
 -- Service-only operations.
 create temp table service_only (signature text);
 insert into service_only values
-  ('public.reserve_tray(uuid, uuid, text, date)'), ('public.finish_tray(uuid, uuid)'),
+  ('public.reserve_tray(uuid, uuid, text, date)'), ('public.finish_tray(uuid, uuid, text, text)'),
   ('public.abandon_tray(uuid)'), ('public.register_photo_sweeper(text)'), ('public.claim_photo_sweep(uuid)'), ('public.begin_tray_deletion(uuid, uuid)'), ('public.settle_trays()'),
   ('public.tray_exists(uuid)'), ('public.photos_to_purge(integer)'), ('public.account_photos(uuid)'),
-  ('public.viewable_photos(uuid, uuid[])');
+  ('public.viewable_photos(uuid, uuid[])'), ('public.is_known_client(text, text)'),
+  ('public.claim_check(uuid)'), ('public.finish_check(uuid, text, text[], text, integer)');
 select ok(not has_function_privilege('anon', signature, 'execute')
   and not has_function_privilege('authenticated', signature, 'execute')
   and has_function_privilege('service_role', signature, 'execute'), signature || ' is service-only') from service_only;

@@ -1,0 +1,86 @@
+import { checkPhoto, DEFAULT_MODEL, GEMINI_URL, geminiRequest, readReply, REASONS } from '../../../../supabase/functions/_shared/gemini';
+
+// Gemini is always made up here. No test sends anything to Google.
+
+const clear = { face: false, screen: false, name: false, xray: false, patient_document: false, can_assess: true };
+const reply = (answer: unknown, more: object = {}) => ({
+  candidates: [
+    { finishReason: 'STOP', content: { parts: [{ text: typeof answer === 'string' ? answer : JSON.stringify(answer) }] }, ...more },
+  ],
+});
+const answering = (body: unknown, status = 200) =>
+  jest.fn(async () => ({ ok: status === 200, status, json: async () => body, body: null }) as unknown as Response);
+
+it('uses the model named in Google’s documentation', () => {
+  expect(DEFAULT_MODEL).toBe('gemini-3.5-flash-lite');
+});
+
+it('passes a photo only on a clear, complete answer', () => {
+  expect(readReply(reply(clear))).toEqual({ result: 'safe', reasons: [] });
+});
+
+it.each(REASONS)('fails a photo that shows a %s', (reason) => {
+  expect(readReply(reply({ ...clear, [reason]: true }))).toEqual({ result: 'unsafe', reasons: [reason] });
+});
+
+it('lists every reason, even if the photo was hard to assess', () => {
+  expect(readReply(reply({ ...clear, face: true, xray: true, can_assess: false }))).toEqual({ result: 'unsafe', reasons: ['face', 'xray'] });
+});
+
+it.each<[string, unknown]>([
+  ['nothing', undefined],
+  ['no candidates', {}],
+  ['two candidates', { candidates: [reply(clear).candidates[0], reply(clear).candidates[0]] }],
+  ['a refused prompt', { ...reply(clear), promptFeedback: { blockReason: 'SAFETY' } }],
+  ['an answer cut short', reply(clear, { finishReason: 'MAX_TOKENS' })],
+  ['an answer stopped by a filter', reply(clear, { finishReason: 'PROHIBITED_CONTENT' })],
+  ['no finish reason', reply(clear, { finishReason: undefined })],
+  ['no text', reply(clear, { content: { parts: [] } })],
+  ['only thoughts', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), thought: true }] } })],
+  ['words instead of data', reply('This photo is safe.')],
+  ['a list', reply([clear])],
+  ['a missing field', reply({ ...clear, face: undefined })],
+  ['a field of the wrong type', reply({ ...clear, face: 'false' })],
+  ['an extra field', reply({ ...clear, note: 'fine' })],
+  ['a photo it could not assess', reply({ ...clear, can_assess: false })],
+])('never passes a photo on %s', (_name, body) => {
+  expect(readReply(body)).toMatchObject({ result: 'error', reasons: [] });
+});
+
+it('sends the photo and the fixed prompt to Google, and nothing about the member', async () => {
+  const fetcher = answering(reply(clear));
+  await expect(checkPhoto('cGhvdG8=', { key: 'k', fetcher })).resolves.toEqual({ result: 'safe', reasons: [] });
+  const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+  expect(url).toBe(`${GEMINI_URL}/v1beta/models/gemini-3.5-flash-lite:generateContent`);
+  expect(url).not.toContain('key=');
+  expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'x-goog-api-key': 'k' });
+  expect(JSON.parse(init.body as string)).toEqual(geminiRequest('cGhvdG8='));
+});
+
+it('uses another model when told to', async () => {
+  const fetcher = answering(reply(clear));
+  await checkPhoto('p', { key: 'k', model: 'gemini-next', fetcher });
+  expect((fetcher.mock.calls[0] as unknown[])[0]).toContain('/models/gemini-next:generateContent');
+});
+
+it('without a key, asks nobody and leaves the photo unchecked', async () => {
+  const fetcher = answering(reply(clear));
+  await expect(checkPhoto('p', { key: undefined, fetcher })).resolves.toMatchObject({ result: 'error', code: 'no_key' });
+  await expect(checkPhoto('p', { key: '', fetcher })).resolves.toMatchObject({ result: 'error', code: 'no_key' });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('leaves the photo unchecked when Google refuses, fails or takes too long', async () => {
+  await expect(checkPhoto('p', { key: 'k', fetcher: answering(reply(clear), 429) })).resolves.toMatchObject({ result: 'error', code: '429' });
+  const broken = jest.fn().mockRejectedValue(new Error('the key is k'));
+  await expect(checkPhoto('p', { key: 'k', fetcher: broken })).resolves.toEqual({ result: 'error', reasons: [], code: 'no_answer' });
+  const slow = jest.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    const poll = setInterval(() => {
+      if (init?.signal?.aborted) {
+        clearInterval(poll);
+        reject(new Error('aborted'));
+      }
+    }, 5);
+  }));
+  await expect(checkPhoto('p', { key: 'k', fetcher: slow as unknown as typeof fetch, timeoutMs: 20 })).resolves.toMatchObject({ code: 'no_answer' });
+});

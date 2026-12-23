@@ -1,17 +1,21 @@
 import { decodeBase64 } from 'jsr:@std/encoding@1/base64';
 
+import { isDisplayablePhoto } from '../_shared/drawable.ts';
 import { admin, callerFrom, json, logFailure, readBody, url } from '../_shared/http.ts';
-import { isCleanPhoto, MAX_PHOTO_BYTES } from '../_shared/jpeg.ts';
+import { MAX_PHOTO_BYTES } from '../_shared/jpeg.ts';
 import { removePhotos, settle, storePhoto, sweepLater } from '../_shared/photos.ts';
 
 // Saves one tray to the caller's private log (docs/data-model.md, trays and Storage).
 //
-// { save_key, category, date, photo } -> { status: saved, tray_id }
-//   photo: base64 JPEG, 1080 x 1080, at most 1 MB, with no metadata. Checked before it is stored.
+// { save_key, category, date, photo, app_version, platform } -> { status: saved, tray_id }
+//   photo: base64 JPEG, 1080 x 1080, at most 1 MB, with no metadata, that can be displayed.
+//          Checked before it is stored.
 //   save_key: one UUID per tray the member is saving. Repeating a request with the same key never
 //             adds a second tray, so the app can retry when an answer is lost.
-// Other answers: { status: busy | deleted | invalid_photo | invalid_category | invalid_date }, or
-// an error if nothing was saved.
+// Other answers: { status: busy | deleted | invalid_photo | invalid_category | invalid_date |
+// invalid_client }, or an error if nothing was saved.
+//
+// finish_tray saves the tray, queues its `log` event and starts its privacy check together.
 //
 // A tray appears in the log only after its photo is stored. If anything fails in between, the
 // photo is removed, and the reservation with it. An upload that is
@@ -51,10 +55,19 @@ Deno.serve(async (req) => {
   const date = realDate(body.date);
   if (!date) return json(200, { status: 'invalid_date' });
   const photo = decode(body.photo);
-  if (!photo || !isCleanPhoto(photo)) return json(200, { status: 'invalid_photo' });
+  if (!photo || !isDisplayablePhoto(photo)) return json(200, { status: 'invalid_photo' });
+
+  const client = {
+    p_app_version: typeof body.app_version === 'string' ? body.app_version : '',
+    p_platform: typeof body.platform === 'string' ? body.platform : '',
+  };
 
   try {
-    // Before any photo can exist, so the scheduled sweep always knows where to call.
+    const { data: known, error: clientError } = await admin.rpc('is_known_client', client);
+    if (clientError) throw clientError;
+    if (known !== true) return json(200, { status: 'invalid_client' });
+
+    // Before any photo can exist, so the scheduled jobs always know where to call.
     const { error: registerError } = await admin.rpc('register_photo_sweeper', { p_project_url: url });
     if (registerError) throw registerError;
 
@@ -74,7 +87,11 @@ Deno.serve(async (req) => {
     let saved = false;
     try {
       if (await storePhoto(path, photo)) {
-        const finished = await admin.rpc('finish_tray', { p_user_id: caller.id, p_tray_id: trayId });
+        const finished = await admin.rpc('finish_tray', {
+          p_user_id: caller.id,
+          p_tray_id: trayId,
+          ...client,
+        });
         if (finished.error) throw finished.error;
         saved = finished.data === true;
       }

@@ -32,7 +32,7 @@ select is(pg_temp.q('setup', format('select count(*)::text from public.trays whe
 select extensions.dblink_exec('setup', format($$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$, u || '/' || (r ->> 'tray_id') || '.jpg')) from c, one;
 select extensions.dblink_exec('a', 'begin');
 select pg_temp.q('a', format('select public.begin_account_deletion(%L)::text', u)) from c;
-select extensions.dblink_send_query('b', format('select public.finish_tray(%L, %L)::text', u, r ->> 'tray_id')) from c, one;
+select extensions.dblink_send_query('b', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', u, r ->> 'tray_id')) from c, one;
 select pg_sleep(0.3);
 select is(extensions.dblink_is_busy('b'), 1, 'a save waits for an account deletion in progress');
 select extensions.dblink_exec('a', 'commit');
@@ -42,7 +42,7 @@ select is(pg_temp.finish_query('b'), 'false', 'and is then refused, so its photo
 create temp table two as select pg_temp.q('setup', format($$select public.reserve_tray(%L, %L, 'exam', current_date)::text$$, v, k))::jsonb as r from c;
 select extensions.dblink_exec('setup', format($$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$, v || '/' || (r ->> 'tray_id') || '.jpg')) from c, two;
 select extensions.dblink_exec('a', 'begin');
-select is(pg_temp.q('a', format('select public.finish_tray(%L, %L)::text', v, r ->> 'tray_id')), 'true', 'a save that starts first finishes') from c, two;
+select is(pg_temp.q('a', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', v, r ->> 'tray_id')), 'true', 'a save that starts first finishes') from c, two;
 select extensions.dblink_send_query('b', format('select public.begin_account_deletion(%L)::text', v)) from c;
 select pg_sleep(0.3);
 select is(extensions.dblink_is_busy('b'), 1, 'the account deletion waits for it');
