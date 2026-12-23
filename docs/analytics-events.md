@@ -58,7 +58,7 @@ The extra fields below are the complete list for each event. Each committed even
 | Event | Trigger and source | Additional fields |
 |---|---|---|
 | sign_up | Joining service (invite redemption until the open sign-up slice), after the account and starter grants are finalized; once per account | None |
-| log | Save service, once, after the upload and the `saved_at` commit; either button | `log_id` UUID, `intent` enum `private` or `share` |
+| log | Save service, once, in the same transaction as `saved_at`; either button. Only private logs until sharing is built | `log_id` UUID, `intent` enum `private` or `share` |
 | share | privacy-check, after each committed attempt on a share-intent tray, including background retries and deadline recovery | `log_id` UUID, `attempt` integer 1 to 9, `result` enum `safe`, `unsafe`, `error` or `timeout` |
 | hall_visit | App via `track`, each time the hall is opened in the foreground | `friends_shown` nonnegative integer, `new_count` integer from zero to `friends_shown` |
 | wave | Server, on a committed wave from the sender | `is_wave_back` boolean, true if a wave in the other direction happened in the previous 24 hours, within the current friendship |

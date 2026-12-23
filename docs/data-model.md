@@ -140,20 +140,33 @@ San approved the ten categories on 23 Dec 2026. The rest follows the contract ab
 - **`procedure_category`** is `exam`, `scale_clean`, `filling`, `endo`, `extraction`, `crown_bridge`, `denture`, `implant`, `kids` or `other`.
 - **`tray_date` (date)** is the calendar day in the member's own time zone, today or earlier. The calendar, weeks and yearly totals use it, not `saved_at`. It is a plain date, so travel never moves a tray to another day.
 - **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray, and repeating one whose tray was deleted is refused.
-- **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
-- **No privacy check exists yet**, so every saved tray stays `checking`. The cutoff applies as written: 24 hours after saving the photo gets no link and is deleted, and the log entry stays.
+- **Not built yet:** `intent`, `shared_at`, the status `shared`, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
 - **Totals** come from `my_log(month)`, which runs as the caller under RLS. Weeks run Monday to Sunday. They are counted over all time and are never reset, but deleting the only tray in a week removes that week.
 - **Locking:** a tray operation shares a lock on its owner's `auth.users` row, which account deletion takes exclusively, and then locks the tray. A tray is therefore never saved in a frozen account.
+
+#### What slice 02b built
+The privacy check, for private logs only. There is no sharing yet.
+- **Start.** `finish_tray` saves the tray, queues its `log` event and starts attempt 1 in one transaction. The database then calls `privacy-check` with the attempt's claim.
+- **Finish.** `finish_check` is the only way to `private` or `blocked`. A missing key, an error, an unclear answer or a late one leaves the tray `check_failed`.
+- **Recovery.** A job runs every minute (`run_privacy_checks`). It times out attempts past their deadline and starts those that are due, at most 20 a minute.
+- **Keeping photos.** `private.photo_may_stay` is the one rule for links and purging: a `private` tray's photo stays, and an unchecked one stays until its cutoff.
+- **After nine failed attempts** the photo stays until the cutoff, 15 minutes later, instead of being purged at once.
+- **Notice.** The app lists purged trays with no `owner_notice_seen_at`, and `mark_notices_seen(tray_ids)` sets it once when the owner taps OK.
+- **Displayable photos.** `save-tray` decodes the whole JPEG before it is stored.
+- **Trays saved before this slice** and still inside their 24 hours get a first check. They get no `log` event, because the build they came from isn't known. No real member had joined.
+- **Not built:** the owner's "Try again", and any way for a member to read `privacy_checks`.
 
 ### privacy_checks
 | column | type | notes |
 |---|---|---|
 | tray_id | uuid FK trays, cascade | composite PK with attempt |
 | attempt | smallint 1 to 9 | |
-| started_at | timestamptz | |
+| started_at | timestamptz | reset when the check service claims the attempt; the 15 seconds run from here |
+| claim | uuid unique | random; proves the database asked for this attempt; works once |
+| claimed_at | timestamptz null | |
 | result | enum null | `safe`, `unsafe`, `error`, `timeout`; null while pending, set once |
 | reasons | enum[] | `face`, `screen`, `name`, `xray`, `patient_document`; empty unless `unsafe` |
-| model | enum | approved Gemini model IDs |
+| model | text null | the Gemini model used; text, so changing the model needs no migration |
 | duration_ms | int null | nonnegative, set once |
 
 No text from the model is stored. An attempt's decision deadline is the earlier of `started_at` + 15 seconds and the tray's `check_cutoff_at`.
@@ -431,7 +444,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
 | trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
-| privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
+| privacy_checks | Check service only (slice 02b) | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
 | wave_cooldowns | Wave operation only | Wave operation | Wave operation | Account cascade only |
@@ -465,6 +478,7 @@ These run as definer or with the service role. Each reads only what is listed he
 | `bite_counts(tray_ids)` | the helper, bites, blocks | nothing | a count for each visible tray |
 | `set_bite(tray_id, on, app_version, platform)` | the helper, bites, the tray's `log` row in analytics_delivery (for `log_id`) | bites, the `bite` outbox row | nothing |
 | `photo-urls` (Edge) | the helper, trays | nothing | signed URLs (see Storage) |
+| `mark_notices_seen(tray_ids)` | the caller's purged trays | `owner_notice_seen_at`, once | nothing |
 | `save-tray` (Edge) | the caller's `uploading` tray and its object | trays, the object, privacy_checks, the `log` outbox row | the saved status and tray ID |
 | `delete-tray` (Edge) | the caller's tray and its object | trays, the object | whether it is confirmed gone |
 | `my_log(month)` | the caller's trays, under RLS | nothing | totals, days, yearly categories and recent categories |
