@@ -19,6 +19,15 @@ it('passes a photo only on a clear, complete answer', () => {
   expect(readReply(reply(clear))).toEqual({ result: 'safe', reasons: [] });
 });
 
+it('accepts the usual extra details around an answer', () => {
+  const usual = reply(clear, {
+    index: 0,
+    safetyRatings: [{ category: 'HARM_CATEGORY_HARASSMENT', probability: 'NEGLIGIBLE' }],
+    content: { role: 'model', parts: [{ text: JSON.stringify(clear) }] },
+  });
+  expect(readReply({ ...usual, usageMetadata: {}, modelVersion: 'x', responseId: 'y' })).toEqual({ result: 'safe', reasons: [] });
+});
+
 it('ignores its private thoughts', () => {
   const parts = [{ text: 'Is that "a face": no', thought: true }, { text: JSON.stringify(clear), thoughtSignature: 'x' }];
   expect(readReply(reply(clear, { content: { parts } }))).toEqual({ result: 'safe', reasons: [] });
@@ -54,6 +63,12 @@ it.each<[string, unknown]>([
   ['a part that is not an object', reply(clear, { content: { parts: [{ text: JSON.stringify(clear) }, null] } })],
   ['a part that is also something else', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), functionCall: {} }] } })],
   ['a thought marker that is not a yes or no', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), thought: 'true' }] } })],
+  ['an error beside an answer', { ...reply(clear), error: { code: 503 } }],
+  ['a rating that says blocked', reply(clear, { safetyRatings: [{ category: 'x', blocked: true }] })],
+  ['ratings it cannot read', reply(clear, { safetyRatings: { blocked: true } })],
+  ['feedback it cannot read', { ...reply(clear), promptFeedback: [{ blockReason: 'SAFETY' }] }],
+  ['someone else’s words', reply(clear, { content: { role: 'user', parts: [{ text: JSON.stringify(clear) }] } })],
+  ['a signature of the wrong type', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), thoughtSignature: { face: true } }] } })],
   ['a photo it could not assess', reply({ ...clear, can_assess: false })],
 ])('never passes a photo on %s', (_name, body) => {
   expect(readReply(body)).toMatchObject({ result: 'error', reasons: [] });

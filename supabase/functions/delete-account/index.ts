@@ -1,5 +1,5 @@
 import { admin, bearerToken, json, logFailure } from '../_shared/http.ts';
-import { removePhotos, sweepLater } from '../_shared/photos.ts';
+import { removePhotos, sweepLater, waitUntil } from '../_shared/photos.ts';
 
 // Deletes the caller's account (docs/privacy-rules.md, Deletion).
 //
@@ -7,7 +7,7 @@ import { removePhotos, sweepLater } from '../_shared/photos.ts';
 //    one, cancel pending analytics and revoke every session. From here the account can't join,
 //    can't see its name and can't refresh its token.
 // 2. Close any upload under way, so that it can no longer complete, then remove every photo under
-//    the account's prefix and confirm none are left.
+//    the account's prefix and confirm none are left. Wait for a photo that is being checked.
 // 3. Remove the Auth user. This cascades to the profile, the used invite, the trays and the outbox.
 // 4. Answer { status: deleted } only after confirming the Auth user is gone (Codex finding 3).
 //    Anything else is an error, and the app says deletion is unconfirmed.
@@ -98,6 +98,14 @@ Deno.serve(async (req) => {
     sweepLater();
     return json(500, { error: 'server_error' });
   }
+
+  // The frozen account can't start another check. One already with Gemini ends within seconds.
+  const quiet = await waitUntil(async () => {
+    const { data: sending, error } = await admin.rpc('account_is_sending', { p_user_id: userId });
+    if (error) logFailure('account_is_sending', error);
+    return !error && sending === false;
+  });
+  if (!quiet) return json(500, { error: 'server_error' });
 
   const { error: deleteError } = await admin.auth.admin.deleteUser(userId);
   if (deleteError && deleteError.status !== 404) {

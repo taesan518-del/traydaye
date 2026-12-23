@@ -1,8 +1,12 @@
 /// <reference types="node" />
-import { encode } from 'jpeg-js';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+import { decode, encode } from 'jpeg-js';
 
 import { isDisplayablePhoto } from '../../../../supabase/functions/_shared/drawable';
 import { isCleanPhoto, stripJpeg } from '../../../../supabase/functions/_shared/jpeg';
+import { readsToEnd } from '../../../../supabase/functions/_shared/jpegScan';
 
 function picture(size: number): Uint8Array {
   const data = Buffer.alloc(size * size * 4);
@@ -16,16 +20,16 @@ const scan = (() => {
   return at + 2 + good[at + 2]! * 256 + good[at + 3]!;
 })();
 const end = Uint8Array.from([0xff, 0xd9]);
-const join = (...parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts));
+const glue = (...parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts));
 
 it('accepts a photo that can be displayed', () => {
   expect(isDisplayablePhoto(good)).toBe(true);
 });
 
 it.each<[string, Uint8Array]>([
-  ['no picture data at all', join(good.subarray(0, scan), end)],
-  ['half of its picture data', join(good.subarray(0, scan + Math.floor((good.length - scan) / 2)), end)],
-  ['no tables to decode with', join(good.subarray(0, 2), good.subarray(Buffer.from(good).indexOf(Buffer.from([0xff, 0xc0]))))],
+  ['no picture data at all', glue(good.subarray(0, scan), end)],
+  ['half of its picture data', glue(good.subarray(0, scan + Math.floor((good.length - scan) / 2)), end)],
+  ['no tables to decode with', glue(good.subarray(0, 2), good.subarray(Buffer.from(good).indexOf(Buffer.from([0xff, 0xc0]))))],
 ])('refuses a photo with %s, which looks whole from outside', (_name, broken) => {
   expect(isDisplayablePhoto(broken)).toBe(false);
 });
@@ -38,4 +42,32 @@ it('refuses the 18-byte kind of picture that Codex found, with only its size rig
 
 it('still refuses the wrong size', () => {
   expect(isDisplayablePhoto(picture(64))).toBe(false);
+});
+
+it('never accepts a damaged photo that a full decoder refuses', () => {
+  // A smaller picture and a fixed sequence, so that this is quick and always the same.
+  const small = picture(96);
+  let seed = 7;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  let refused = 0;
+  for (let run = 0; run < 1500; run += 1) {
+    const damaged = Uint8Array.from(small);
+    for (let i = 0; i <= run % 4; i += 1) damaged[2 + random(small.length - 4)] = random(256);
+    const stripped = stripJpeg(damaged)?.bytes;
+    if (!stripped || readsToEnd(stripped) !== true) {
+      refused += 1;
+      continue;
+    }
+    expect(() => decode(stripped, { useTArray: true, tolerantDecoding: false })).not.toThrow();
+  }
+  expect(refused).toBeGreaterThan(100);
+  expect(refused).toBeLessThan(1500);
+});
+
+it('reads a real camera-style photo, and leaves other kinds to the full decoder', () => {
+  const tray = stripJpeg(new Uint8Array(readFileSync(join(__dirname, '../../../../e2e/media/tray.jpg'))))!.bytes;
+  expect(readsToEnd(tray)).toBe(true);
+  const progressive = Uint8Array.from(tray);
+  progressive[Buffer.from(tray).indexOf(Buffer.from([0xff, 0xc0])) + 1] = 0xc2;
+  expect(readsToEnd(progressive)).toBeNull();
 });

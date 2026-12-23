@@ -43,8 +43,9 @@ Each has a working choice in place that is easy to undo.
 ## What changed
 - **Camera** (`TrayCamera.tsx`): the reminder, a square preview, Take photo, Retake, and a screen that explains a refusal and opens Settings. The library picker and its package are gone. Simulator test builds use a made-up picture. `metro.config.js` stops any build for a phone or TestFlight that asks for it.
 - **Privacy check:** the Edge Function `privacy-check`, with the prompt and the reading of Gemini's reply in `_shared/gemini.ts`. The model is `gemini-3.5-flash-lite`, confirmed as the stable name in [Google's docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). Change it in one line, or set `GEMINI_MODEL`. It uses `generateContent`, because Google's newer Interactions API stores each request for up to 55 days by default.
-- **Database** (`20261224000100` to `20261224000400`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
-- **save-tray** decodes the whole photo, so a damaged one is refused.
+- **Database** (`20261224000100` to `20261224000500`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
+- **save-tray** reads the photo to its last pixel, so a damaged one is refused. A small reader of our own (`_shared/jpegScan.ts`) does this for ordinary JPEGs, because fully decoding one could pass the Edge Function's 2 second processor limit. jpeg-js handles any other kind. The test compares the two on damaged photos.
+- **Deleting** a tray or account waits while one of its photos is on its way to Gemini, 18 seconds at most.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
 - **Sample script:** `node scripts/check-samples.mjs`. **Migration test:** `node e2e/api/migrations.mjs`.
 
@@ -57,7 +58,7 @@ Blocking doesn't exist yet, so "another member" stands for a blocked user in the
 | Library | Reason |
 |---|---|
 | expo-camera | The camera. Microphone and barcode scanning are switched off |
-| jpeg-js 0.4.4 | Decodes a photo on the server to be sure it can be displayed. Plain JavaScript, used by `save-tray` and its test, not by the app |
+| jpeg-js 0.4.4 | Decodes the less common kinds of JPEG on the server, to be sure they can be displayed. Plain JavaScript, used by `save-tray` and its test, not by the app |
 
 expo-image-picker is removed.
 
@@ -491,3 +492,239 @@ All seven findings were right, and all are fixed. The database ones are in a new
 5. **The race test · rewritten.** The job now notices the overdue attempt, waits, and the claim commits before it gets the lock.
 6. **Old picker files · fixed.** They are cleared again, and the old test expectation is back.
 7. **Exit code for small runs · fixed.** `--full` fails with fewer than 150 photos. docs/spec.md uses it.
+
+## Codex review 3 · 24 Dec 2026 · full reply, word for word
+
+<!-- codex-3 start -->
+# Slice 02b — Independent review 3
+
+**Two must-fix findings remain.** One allows contradictory Gemini responses to pass. The other allows a photo to be sent to Gemini after deletion has completed.
+
+I reviewed `git diff main...HEAD` and compared `00efcc2...HEAD` because local `main` is behind. The reviewed HEAD is `b1b20a6`.
+
+I ran isolated, in-memory checks against the actual parser and privacy-check handler with synthetic inputs. I changed no files, opened neither private environment file, and started no builds, containers or test suites.
+
+## Must fix
+
+### 1. A contradictory Gemini response can still pass
+
+**File** — `supabase/functions/_shared/gemini.ts:91–105, 144–146`  
+**Confidence** — High  
+**Reproduced** — Yes, through `checkPhoto` with synthetic HTTP responses.
+
+The duplicate-field detection now works at both JSON layers. However, validation of the surrounding Gemini response remains incomplete.
+
+I supplied a completed candidate containing a valid all-clear answer alongside contradictory response metadata.
+
+| Additional response content | Actual result |
+|---|---|
+| Top-level `error: { code: 503, message: "unavailable" }` | `safe` |
+| Candidate `safetyRatings: [{ blocked: true }]` | `safe` |
+| Candidate content with `role: "user"` | `safe` |
+| Malformed `promptFeedback` containing a safety refusal inside an array | `safe` |
+| A response part with `thoughtSignature: { face: true }` | `safe` |
+
+For example, this response passes.
+
+```json
+{
+  "error": { "code": 503, "message": "unavailable" },
+  "candidates": [{
+    "finishReason": "STOP",
+    "content": {
+      "role": "model",
+      "parts": [{
+        "text": "{\"face\":false,\"screen\":false,\"name\":false,\"xray\":false,\"patient_document\":false,\"can_assess\":true}"
+      }]
+    }
+  }]
+}
+```
+
+The actual result was:
+
+```js
+{ result: 'safe', reasons: [] }
+```
+
+`finish_check` accepts that result and makes the photo permanently `private`.
+
+I have no evidence that Google's normal service produces such contradictions. The defect concerns the required handling of malformed or ambiguous replies under `docs/privacy-rules.md:73–78`.
+
+**Suggested change** — Validate the complete response structure relevant to the decision. Reject explicit errors, blocked ratings, malformed feedback, unexpected content roles and incorrectly typed supported fields. Continue accepting legitimate informational metadata. Add raw-response regression cases through `checkPhoto` for each case above.
+
+### 2. A claimed photo can be sent to Gemini after deletion completes
+
+**Files** — `supabase/functions/privacy-check/index.ts:28–50`, `supabase/functions/delete-tray/index.ts:21–33`, `supabase/functions/delete-account/index.ts:91–114`  
+**Confidence** — High in the execution path  
+**Reproduced** — Yes, with the actual privacy-check handler and mocked Storage, database and network operations. The database interleaving was reviewed statically.
+
+A concrete sequence is:
+
+1. `claim_check` confirms a live account and tray, returns the path and releases its transaction locks.
+2. The Edge Function downloads the photo.
+3. The owner deletes the tray or account. Storage removal and database deletion complete successfully.
+4. The suspended privacy-check worker resumes with the downloaded bytes.
+5. It sends the deleted photo to Gemini.
+6. `finish_check` correctly refuses the result, but the external transmission has already happened.
+
+I paused the handler while it was obtaining the downloaded photo's bytes, simulated completed deletion, then resumed it. The mocked outgoing Gemini request occurred after deletion. The handler returned HTTP 200.
+
+No real image or network request was used.
+
+The same gap exists when a delayed download crosses the check deadline or the 24-hour cutoff.
+
+This matters under `docs/privacy-rules.md:134–141`, which requires deletion to account for in-flight work and prevent completion after the freeze.
+
+**Suggested change** — Coordinate external dispatch with deletion. Revalidate the live owner, tray, pending claim and deadline immediately before dispatch. Use a bounded in-flight operation record so deletion cannot confirm completion while a worker still has authority to transmit the photo. Ensure abandoned operations expire safely. Add integration tests that pause after download and complete tray deletion, account deletion and expiry before releasing the worker.
+
+A second eligibility query alone would narrow the race without eliminating it.
+
+## Can wait
+
+### 3. Migration `00400` can queue a retry after the cutoff while waiting for a lock
+
+**File** — `supabase/migrations/20261224000400_review_privacy_retries.sql:50–56`  
+**Confidence** — High  
+**Reproduced** — No, identified through transaction analysis.
+
+The retry eligibility check uses `clock_timestamp()` in the `WHERE` clause of the locking query.
+
+Consider a retry selected with one second remaining. Another transaction already holds the tray lock without changing its contents, such as a repeated save looking up the existing tray.
+
+The recovery query evaluates eligibility and waits for the lock. The other transaction releases it after the cutoff. Since the tuple has not changed, the original eligibility evaluation can stand. Recovery then calls `start_check`.
+
+`claim_check` independently checks the cutoff, so this particular race cannot produce a successful late decision. It can create a late attempt and unnecessary work.
+
+**Suggested change** — Acquire the tray lock first, then perform a separate eligibility check using the current clock immediately before `start_check`. Add a two-session test that holds an unchanged tray lock across the cutoff.
+
+### 4. Recovery can stall unrelated attempts and delay expiry
+
+**Files** — `supabase/migrations/20261224000400_review_privacy_retries.sql:24–56`, `supabase/migrations/20261224000300_review_privacy_check.sql:19–30, 60–63`  
+**Confidence** — High for the blocking behaviour  
+**Reproduced** — No, identified through transaction analysis.
+
+Migration `00400` replaces the earlier `SKIP LOCKED` recovery queries with blocking row locks.
+
+For example:
+
+1. Recovery expires several trays, holding their row locks until its transaction finishes.
+2. It encounters an overdue attempt whose tray is locked by another transaction.
+3. Recovery waits at line 32.
+4. Other due retries cannot start through that invocation.
+5. A concurrent sweep skips the expired rows locked by recovery and can still see their previous committed `checking` status.
+
+This can delay cleanup and waste retry opportunities across unrelated accounts. The independent access cutoff still applies, and normal short transactions should limit the effect.
+
+**Suggested change** — Restore nonblocking acquisition for unrelated recovery work while retaining the subsequent deadline reread. Keep the account-before-tray order for retries. Consider processing expiry separately so its committed decisions cannot be delayed by retry contention.
+
+### 5. The fake Gemini test still consumes other local members' retries
+
+**Files** — `e2e/api/trays.mjs:32–43, 298–320, 334`, `supabase/functions/privacy-check/index.ts:18–21, 35–50`  
+**Confidence** — High  
+**Reproduced** — No. The new integration test itself expects three recorded errors for the unrelated fixture.
+
+The previous direct fake-safe and fake-unsafe defect is fixed. However, the fake service still receives other local members' photos and returns HTTP 503 for them.
+
+Suppose an existing local member's ninth attempt becomes due while the fake service is active. The test configuration consumes that final opportunity with a synthetic error. Returning to real Gemini afterwards does not schedule another attempt. The normal expiry policy eventually removes the unchecked photo.
+
+This is confined to local testing. The photo follows the documented unchecked-photo policy, so I have classified this as a test-isolation issue.
+
+**Suggested change** — Run the integration test against a disposable stack, or isolate scheduling and dispatch to test-owned fixtures. Verify that an unrelated tray's attempt count, next retry and status remain unchanged throughout the test.
+
+### 6. An open tray screen can show an outdated privacy result
+
+**Files** — `app/(tabs)/log/tray/[id].tsx:23–43`, `src/features/log/TrayPhoto.tsx:24–35`, `src/features/log/usePhotoLinks.ts:50–58`  
+**Confidence** — High  
+**Reproduced** — No, identified from the component lifecycle.
+
+A member opens a tray while its status is `checking`. Gemini subsequently finds a face, and the server deletes the photo.
+
+The displayed link eventually disappears as required, but the screen retains its original tray metadata. The link renewal receives an empty response and stops. The screen can show the generic unavailable message instead of the confirmed deletion explanation until the member leaves and returns.
+
+A similar stale-status problem can hide a subsequently passed photo once its original cutoff is reached.
+
+**Suggested change** — Refresh tray metadata when an expected photo link disappears, when returning to the foreground, and after a pending check changes state. Add a component test that transitions from `checking` to `blocked` without navigating away.
+
+## Previous findings rechecked
+
+### Review 1
+
+| # | Finding | Review 3 assessment |
+|---|---|---|
+| 1 | Contradictory Gemini answers | Original examples fixed. Further malformed responses remain in finding 1. |
+| 2 | Sweep deletes a passing photo | Fixed by inspection. Locked expiry protects the pending safe decision. |
+| 3 | Signed URL outlasts cutoff | Fixed by inspection. The two-minute margin and 30-second signing limit remain in place. |
+| 4 | Migration test drops an existing database | Fixed. Random scratch name and cleanup after successful creation. |
+| 5 | Recovery expires a fresh claim | Fixed. Deadline is reread under the tray lock. |
+| 6 | Expired attempt remains pending | Fixed for new expiries and repaired for existing stranded attempts. |
+| 7 | Dismissed notice returns | Fixed. Delayed responses filter acknowledged IDs. |
+| 8 | Capture failure test weakened | Fixed. Separate capture and preparation rejection cases remain. |
+| 9 | Undersized sample run passes | Fixed for qualification through `--full`. |
+
+### Review 2
+
+| # | Finding | Review 3 assessment |
+|---|---|---|
+| 1 | Duplicate outer fields and malformed response parts | Original cases fixed and independently reproduced as rejected. Finding 1 covers remaining cases. |
+| 2 | Fake Gemini passes or deletes unrelated local photos | Direct false decisions fixed. Retry interference remains in finding 5. |
+| 3 | Previously stranded attempts | Fixed by `00400:4–6`, with a populated migration fixture. |
+| 4 | Retry starts after account freeze | Fixed by the live-member lock before retry scheduling. |
+| 5 | Recovery race test misses the original ordering | Improved. The new test holds an uncommitted claim while recovery observes the previous deadline and waits. |
+| 6 | Legacy picker cache survives cleanup | Fixed. Both Camera and ImagePicker directories are cleared and tested. |
+| 7 | Small qualification run exits successfully | Fixed. `--full` requires at least 150 photos. |
+
+## Migration and concurrency assessment
+
+| Overlapping operations | Assessment |
+|---|---|
+| `claim_check` and duplicate claims | The pending attempt can be claimed once. |
+| `claim_check` and timeout recovery | The fresh deadline is reread under lock. |
+| `finish_check` and expiry | The deadline is checked under lock. A retired tray cannot subsequently pass. |
+| Safe decision and `photos_to_purge` | The earlier photo-loss race remains fixed. |
+| `settle_trays` and pending expiry | Expiry closes the pending attempt before settlement records confirmed absence. |
+| Retry and account freeze | The live-member lock prevents scheduling against a committed freeze. |
+| Retry and cutoff | Finding 3. A late scheduled attempt is still refused at claim. |
+| Tray deletion and check completion | Database results are rejected after deletion begins. External dispatch remains exposed to finding 2. |
+| Account deletion and check completion | Frozen accounts cannot accept results. External dispatch remains exposed to finding 2. |
+| Failed Storage removal | Settlement still requires confirmed absence. The inaccessible row remains available for cleanup. |
+| Recovery and unrelated locked trays | Finding 4. Blocking can delay other work. |
+
+The retry offsets remain correct at **1 minute, 5 minutes, 15 minutes, 1 hour, 3 hours, 6 hours, 12 hours and 23 hours 45 minutes** after saving. The ninth failed attempt schedules no tenth attempt. The original cutoff remains unchanged.
+
+The 24-hour access cutoff is enforced independently of the scheduler. Physical Storage removal still depends on the scheduled sweep, normally every five minutes, and successful Storage operations.
+
+## Whole-slice assessment
+
+| Area | Assessment |
+|---|---|
+| Existing members and trays | No destructive member-data change found in the four new migrations. Existing cutoffs are preserved. |
+| Migration `00400` repair | Correctly closes pending attempts attached to trays that have already left `checking`. |
+| Migration test | Covers existing members, trays, stored objects, sign-up events, an unfinished upload and a stranded attempt. Execution remains unverified. |
+| Missing Gemini key | Returns an unchecked error without contacting Gemini. |
+| Transport errors and timeouts | Remain unchecked. Late database decisions cannot pass. |
+| Passed photos | Retained beyond their original cutoff. |
+| Unsafe photos | Lose eligibility for new links and enter immediate, retryable deletion. |
+| Log event | Queued atomically with the save and first attempt. Tray deletion preserves the event and clears its tray reference. |
+| Displayable-photo check | Full JPEG decoding follows size, structure and metadata validation. |
+| Camera | Camera-only capture, permission handling, retake and temporary-file cleanup are present. |
+| Photo library | Picker implementation, dependency and application activation path are gone. |
+| Simulator picture | Metro rejects the test flag outside simulator builds. I found no direct pilot activation path. Actual release bundle contents remain unverified. |
+| One-time notice | Owner-scoped acknowledgement and stale-response filtering are present. |
+| Privacy notice | Covers Gemini, retention, deletion and possible overseas processing. The documented pre-launch additions remain outstanding. |
+| Existing tests | I found no remaining weakened assertion for retained behaviour. Obsolete picker tests were removed alongside the picker. Camera rejection and legacy cleanup coverage are restored. |
+
+I would hold approval for the Gemini response validation and the deletion-versus-external-dispatch race. Database execution, populated migration execution and release bundle verification remain unperformed under the read-only review restrictions.
+
+Verdict: must fix 2
+<!-- codex-3 end -->
+
+### Replies to review 3 (Claude Code)
+This was the last of the three reviews San allowed. **Codex's final verdict is "must fix 2". Both are fixed below, but Codex has not seen those fixes, so it has not approved the final code.** The new migration is `20261224000500`.
+
+1. **Contradictory replies · fixed.** A reply with an error, a blocked or unreadable safety rating, unreadable prompt feedback, a role other than `model`, or an unexpected signature now leaves the photo unchecked. Every example in the finding is a test in `privacyCheck.test.ts`.
+2. **A photo sent after deletion · fixed.** `privacy-check` asks the database (`start_send`) just before it sends. That refuses once deletion has begun. Otherwise it records that the photo is being sent, and deletion isn't confirmed until that is over. Tests: `23_sending`, and a real deletion during a slow check in `trays.mjs`.
+3. **A retry that waits past the cutoff · fixed.** It reads the clock again once it has the lock.
+4. **Recovery can wait for another tray's lock · not fixed, can wait.** It can delay other retries and clean-up for a moment. No photo is shown for longer, because links have their own cutoff.
+5. **The live test uses up retries of other local trays · not fixed, can wait.** It affects local test data only. Don't run `trays.mjs` while a local tray you care about is waiting for its check.
+6. **An open tray screen can show an old result · not fixed, can wait.** The photo still disappears on time, but its explanation can be out of date until the screen is opened again.

@@ -152,7 +152,8 @@ The privacy check, for private logs only. There is no sharing yet.
 - **Keeping photos.** `private.photo_may_stay` is the one rule for links and purging: a `private` tray's photo stays, and an unchecked one stays until its cutoff.
 - **After nine failed attempts** the photo stays until the cutoff, 15 minutes later, instead of being purged at once.
 - **Notice.** The app lists purged trays with no `owner_notice_seen_at`, and `mark_notices_seen(tray_ids)` sets it once when the owner taps OK.
-- **Displayable photos.** `save-tray` decodes the whole JPEG before it is stored.
+- **Displayable photos.** `save-tray` reads the whole JPEG, to its last pixel, before it is stored.
+- **Sending.** `privacy-check` calls `start_send(claim)` just before it sends the photo to Gemini, and `end_send(claim)` after. `start_send` works once per attempt and refuses when the tray or account is being deleted. `delete-tray` and `delete-account` confirm nothing while a photo is being sent (`account_is_sending` for an account).
 - **Trays saved before this slice** and still inside their 24 hours get a first check. They get no `log` event, because the build they came from isn't known. No real member had joined.
 - **Not built:** the owner's "Try again", and any way for a member to read `privacy_checks`.
 
@@ -168,6 +169,7 @@ The privacy check, for private logs only. There is no sharing yet.
 | reasons | enum[] | `face`, `screen`, `name`, `xray`, `patient_document`; empty unless `unsafe` |
 | model | text null | the Gemini model used; text, so changing the model needs no migration |
 | duration_ms | int null | nonnegative, set once |
+| sending_until | timestamptz null | until when the photo may be on its way to Gemini; set by `start_send`, cut short by `end_send` |
 
 No text from the model is stored. An attempt's decision deadline is the earlier of `started_at` + 15 seconds and the tray's `check_cutoff_at`.
 

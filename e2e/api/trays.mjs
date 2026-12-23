@@ -330,6 +330,14 @@ try {
   await sleep(14_000);
   check('so does one that Gemini never answers about', state(hanging) === 'check_failed -', state(hanging));
   unchecked.push(hanging);
+  // Deleting a tray while its photo is with Gemini
+  gemini.requests.length = 0;
+  const checking_tray = (await save(f)).data.tray_id;
+  await until(() => gemini.requests.length === 1);
+  const asked = Date.now();
+  const during = await fn('delete-tray', f.token, { tray_id: checking_tray });
+  check('deletion is confirmed only once the photo is no longer being sent', during.data.status === 'deleted' && Date.now() - asked > 5000, [during, Date.now() - asked]);
+  check('and that tray and photo are gone', stored(f.id) === 4 && (await total(f)) === 5, stored(f.id));
   gemini.answer = {};
   sql(`update public.trays set next_check_at = now() where id = '${unchecked[0]}'; select private.run_privacy_checks()`);
   check('a retry can pass it', await until(() => state(unchecked[0]) === 'private -'), state(unchecked[0]));

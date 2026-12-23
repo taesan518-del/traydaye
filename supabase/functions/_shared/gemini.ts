@@ -85,22 +85,36 @@ export function repeatsField(text: string): boolean {
   return false;
 }
 
+/** Whether Google's own ratings are unreadable, or say that something was blocked. */
+function isBlocked({ safetyRatings }: Record<string, unknown>): boolean {
+  if (safetyRatings === undefined) return false;
+  return !Array.isArray(safetyRatings) || safetyRatings.some((rating) => !isObject(rating) || (rating.blocked ?? false) !== false);
+}
+
 const PART_FIELDS = ['text', 'thought', 'thoughtSignature'];
 
 /** Only a finished answer with every field present, and nothing else, counts. */
 export function readReply(reply: unknown): Verdict {
   if (!isObject(reply)) return unclear('bad_reply');
-  if (isObject(reply.promptFeedback) && reply.promptFeedback.blockReason) return unclear('refused');
+  if ('error' in reply) return unclear('bad_reply');
+  if (reply.promptFeedback !== undefined) {
+    if (!isObject(reply.promptFeedback)) return unclear('bad_reply');
+    if ('blockReason' in reply.promptFeedback || isBlocked(reply.promptFeedback)) return unclear('refused');
+  }
   const candidates = reply.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1 || !isObject(candidates[0])) return unclear('bad_reply');
   const { finishReason, content } = candidates[0];
   if (finishReason !== 'STOP') return unclear('unfinished');
-  const parts: unknown[] = isObject(content) && Array.isArray(content.parts) ? content.parts : [];
+  if (isBlocked(candidates[0])) return unclear('refused');
+  if (!isObject(content) || !Array.isArray(content.parts)) return unclear('bad_reply');
+  if (content.role !== undefined && content.role !== 'model') return unclear('bad_reply');
+  const parts: unknown[] = content.parts;
   let text = '';
   for (const part of parts) {
     if (!isObject(part) || typeof part.text !== 'string') return unclear('bad_reply');
     if (!Object.keys(part).every((field) => PART_FIELDS.includes(field))) return unclear('bad_reply');
     if (part.thought !== undefined && typeof part.thought !== 'boolean') return unclear('bad_reply');
+    if (part.thoughtSignature !== undefined && typeof part.thoughtSignature !== 'string') return unclear('bad_reply');
     if (part.thought !== true) text += part.text;
   }
   let answer: unknown;

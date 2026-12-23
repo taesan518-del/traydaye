@@ -22,6 +22,19 @@ export async function settle(): Promise<void> {
   if (error) logFailure('settle_trays', error);
 }
 
+/**
+ * Asks until the answer is yes, for a little longer than a photo can take to be checked. Deletion
+ * uses it to wait for a photo that is on its way to Gemini.
+ */
+export async function waitUntil(done: () => Promise<boolean>): Promise<boolean> {
+  const until = Date.now() + 18_000;
+  for (;;) {
+    if (await done()) return true;
+    if (Date.now() > until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 const UPLOAD_TIMEOUT_MS = 30_000;
 
 /**

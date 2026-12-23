@@ -1,5 +1,5 @@
 import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
-import { removePhotos, settle, sweepLater } from '../_shared/photos.ts';
+import { removePhotos, settle, sweepLater, waitUntil } from '../_shared/photos.ts';
 
 // Deletes one of the caller's trays and its photo (docs/privacy-rules.md, Deletion).
 //
@@ -26,10 +26,14 @@ Deno.serve(async (req) => {
     if (typeof path !== 'string') return json(200, { status: 'deleted' });
 
     if (!(await removePhotos([path]))) return json(500, { error: 'server_error' });
-    await settle();
-    const { data: left, error: leftError } = await admin.rpc('tray_exists', { p_tray_id: trayId });
-    if (leftError) throw leftError;
-    if (left !== false) return json(500, { error: 'server_error' });
+    // The row stays while the photo is being sent for its check, a few seconds at most.
+    const gone = await waitUntil(async () => {
+      await settle();
+      const { data: left, error: leftError } = await admin.rpc('tray_exists', { p_tray_id: trayId });
+      if (leftError) throw leftError;
+      return left === false;
+    });
+    if (!gone) return json(500, { error: 'server_error' });
     return json(200, { status: 'deleted' });
   } catch (error) {
     logFailure('delete_tray', error);
