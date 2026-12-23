@@ -152,6 +152,7 @@ What happens next:
 The notice must describe:
 - That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.
 - Database and photo storage hosted in Sydney.
+- That a member's account, trays, totals and friends carry over from the pilot to the released app. This line must be in the notice before any real member joins.
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 

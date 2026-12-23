@@ -42,7 +42,7 @@ Correlation ID:
 - Only the emitter and the check service can read which tray a `log_id` belongs to.
 - Analytics identifiers are never exposed through friend reads.
 
-No events are sent outside the pilot dates.
+No events are sent outside the pilot dates. Whether to measure anything after the pilot is a later decision (San, 23 Dec 2026).
 
 Sign-ups before the pilot (San, 22 Dec 2026): most members join during onboarding, before 18 January 2027.
 - Their `sign_up` is queued as usual and stays in the outbox, unsent.

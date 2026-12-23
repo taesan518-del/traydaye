@@ -3,24 +3,31 @@
 Branch `taesan518-del/slice/02a-private-log`. Built overnight on 23 Dec 2026 without San.
 
 ## Questions for San
-Each has a working choice in place that is easy to undo. San has answered 1, 3, 4 and 9. The rest are open.
+Each has a working choice in place that is easy to undo. San answered all of them on 23 Dec 2026.
 
 1. **Photos disappear after 24 hours for now. Is that all right until the privacy check exists?** The privacy rules say a photo without a passed check gets no link and is deleted 24 hours after saving, "whether or not a worker ran". The check isn't built, so this applies to every photo. The log entry, its date and all totals stay, and the entry says "This photo couldn't be checked, so it was deleted. Your log entry is kept." I kept the rule because you asked me to leave out anything that conflicts with it. To keep test photos longer, change one interval in `finish_tray`, in a new migration.
    > **San, 23 Dec 2026:** yes, photos expire after 24 hours until the privacy check exists. In 02b, photos that pass the check are kept.
 2. **When a hosted project is set up, can you have this checked first?** Late photos are refused by a trigger on Storage's own table (`storage.objects`). It works on the local stack. I haven't touched a hosted service, so I can't confirm it is allowed there. If it isn't, the migration stops with an error; nothing would be skipped silently. Run `e2e/api/trays.mjs`'s late-upload case against a staging project before launch (the script only runs locally today).
+   > **San, 23 Dec 2026:** agreed. Test it on the hosted project before any real member joins.
 3. **The `log` analytics event isn't queued yet.** docs/analytics-events.md expects it from `save-tray`. You didn't list it for this slice, and nothing is sent anywhere yet. It must be added before 18 January, because week-4 retention is counted from it.
    > **San, 23 Dec 2026:** add the `log` event in 02b, following docs/analytics-events.md.
 4. **Weeks run Monday to Sunday.** Deleting the only tray in a week takes that week off "total weeks logged".
    > **San, 23 Dec 2026:** yes, Monday-to-Sunday weeks, and deleting a week's only tray removes that week.
 5. **"Recent categories first" means the last three you used,** then the rest in your order.
+   > **San, 23 Dec 2026:** agreed, keep it.
 6. **Category totals follow the year of the month on screen,** by the tray's date. Categories with no trays that year aren't listed.
+   > **San, 23 Dec 2026:** agreed, keep it.
 7. **You can't change a tray's category or date after saving.** Delete it and log it again. data-model.md allows a category change later.
+   > **San, 23 Dec 2026:** members can edit both the category and the date of a saved tray, in a small slice before launch. The date can't be in the future, and totals and the calendar update to match.
 8. **I changed the docs to match:** your ten categories replace the six in data-model.md, and the photo now goes through our server function rather than straight to storage, so nothing unchecked is ever stored.
+   > **San, 23 Dec 2026:** agreed.
 
 9. **Pilot builds need one check** (Codex, can wait): a build is only free of the photo picker if `EXPO_PUBLIC_TEST_PHOTO_LIBRARY` isn't set when it is made. 02b should remove the picker.
    > **San, 23 Dec 2026:** yes, 02b removes the photo picker completely.
 10. **The server checks a photo's structure, not that it can be drawn** (Codex, can wait). A damaged file sent by something other than our app could be saved as a tray with a blank photo, seen only by its sender. A full check needs an image decoder on the server.
+   > **San, 23 Dec 2026:** agreed. 02b adds a check that the photo can be displayed.
 11. **Nobody is told once that a photo was deleted** (Codex, can wait). privacy-rules.md asks for a one-time notice. For now only the tray itself says so. It needs an extra field, and matters most once the privacy check exists. Shall it go in the privacy check slice?
+   > **San, 23 Dec 2026:** agreed. 02b adds the one-time notice.
 
 ## What changed
 - **First fixes** (`Forget the email hash…`): a send that Auth reports as failed now clears both places the hashed email was kept, including when the address turned out to be verified already. The Maestro typo flow erases until nothing of the typo is left. The invite-switching bug is untouched, as San asked. docs/spec.md has the sharing limits.

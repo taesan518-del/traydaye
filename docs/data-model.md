@@ -140,7 +140,7 @@ San approved the ten categories on 23 Dec 2026. The rest follows the contract ab
 - **`procedure_category`** is `exam`, `scale_clean`, `filling`, `endo`, `extraction`, `crown_bridge`, `denture`, `implant`, `kids` or `other`.
 - **`tray_date` (date)** is the calendar day in the member's own time zone, today or earlier. The calendar, weeks and yearly totals use it, not `saved_at`. It is a plain date, so travel never moves a tray to another day.
 - **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray, and repeating one whose tray was deleted is refused.
-- **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and changing a category after saving.
+- **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
 - **No privacy check exists yet**, so every saved tray stays `checking`. The cutoff applies as written: 24 hours after saving the photo gets no link and is deleted, and the log entry stays.
 - **Totals** come from `my_log(month)`, which runs as the caller under RLS. Weeks run Monday to Sunday. They are counted over all time and are never reset, but deleting the only tray in a week removes that week.
 - **Locking:** a tray operation shares a lock on its owner's `auth.users` row, which account deletion takes exclusively, and then locks the tray. A tray is therefore never saved in a frozen account.
@@ -399,7 +399,7 @@ Not built yet.
 - **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username is taken", and nothing about who has it. It becomes free again when its account is deleted.
 - **Kept from the current code:** at most one code email a minute per address, removal of unfinished accounts after an hour, and `account_deletions`.
 - **Removed by a new migration:** `cohort_invites`, `invite_failures`, `issued_invite_codes` and `pending_signups`.
-- **Accounts made with invites** are local test accounts only, so they are cleared rather than converted.
+- **Accounts made with invites** exist only in local databases, because no real member joins the hosted app until open sign-up is live. They are cleared from the local database only, never by a migration that would delete members on the hosted project.
 
 ## Friends slice
 Not built yet. It comes after open sign-up.
@@ -430,7 +430,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
-| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
+| trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
 | privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |

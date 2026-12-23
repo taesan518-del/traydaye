@@ -24,10 +24,29 @@ Explore, "add me" links, automatic friendships, extra privacy settings, cosmetic
 
 ## From pilot to App Store
 San's decision, 23 Dec 2026. Pilot members keep their accounts, trays, totals and friends when the app is released.
-- The App Store release uses the same bundle ID and the same hosted Supabase project as the pilot.
-- The hosted database is never reset or replaced after pilot launch. Every migration must keep existing member data, and be tested against a database that already has members and trays.
+- The App Store release uses the same bundle ID, `com.traydaye.app`, and the same hosted Supabase project as the pilot.
+- No real member joins the hosted app until open sign-up is live. From the first real member on, the hosted database is never reset or replaced. Every migration must keep existing member data, and be tested against a database that already has members and trays.
 - A new TestFlight build is uploaded before the current one reaches 90 days.
 - The existing deletion and photo expiry rules stay the same.
+- Whether to measure anything after the pilot is a later decision.
+
+**Before the first TestFlight upload:** register `com.traydaye.app` with Apple.
+
+**Before any real member joins:**
+- Test on the hosted project that late photo uploads are blocked.
+- Add the line to the privacy notice that members' data carries over to the released app.
+
+## Slice 02b additions
+San's decisions, 23 Dec 2026. As well as the camera and the privacy check, 02b:
+- keeps photos that pass the check
+- queues the `log` event, following analytics-events.md
+- removes the photo library picker completely
+- adds a migration test against a database that already has members and trays
+- checks on the server that a photo can be displayed
+- shows the owner a one-time notice when a photo has been deleted
+
+## Edit a tray slice
+San's decision, 23 Dec 2026. A small slice, finished before launch. Members can edit the category and the date of a saved tray. The date can't be in the future. Totals and the calendar update to match.
 
 ## Open sign-up and friends
 San's decision, 23 Dec 2026.

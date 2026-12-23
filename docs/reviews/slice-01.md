@@ -219,7 +219,7 @@ Also try:
    `.env.local` currently points at the local stack.
 9. Cleanup deletes `auth.users` rows directly in SQL rather than through the Auth admin API. The cascades do the rest.
 10. **Display names** must be 1 to 30 letters, Unicode allowed, as data-model.md says. That rejects names like "Mary-Jane" or "D'Arcy".
-11. **Bundle ID `com.traydaye.app`** is a placeholder. San should confirm it before any TestFlight build.
+11. **Bundle ID `com.traydaye.app`** is confirmed (San, 23 Dec 2026). It must be registered with Apple before the first TestFlight upload.
 12. **Edge Functions aren't typechecked.** Deno isn't installed, and `tsconfig.json` excludes them. ESLint covers them, and the smoke script exercises them.
 13. The concurrency test commits through dblink with the local default password. It uses random IDs and cleans up after itself.
 14. **(After Codex's review) Retrying a deletion relies on the gateway's `verify_jwt` for `delete-account`.** A forged token could at worst finish a deletion its user already started, or be told a nonexistent user is deleted. It can't start one. The hosted project must keep `verify_jwt` on for this function. Testing that is a launch requirement (Unsure 8).

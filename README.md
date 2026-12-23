@@ -22,7 +22,8 @@ http://127.0.0.1:54324.
 
 ### Issuing an invite
 
-In Studio (http://127.0.0.1:54323) > SQL editor, or the hosted dashboard:
+In Studio (http://127.0.0.1:54323) > SQL editor. Local only: no real member joins the hosted app
+until open sign-up is live.
 
 ```sql
 select private.issue_invite('Alex', now() + interval '30 days');  -- returns the code to send
