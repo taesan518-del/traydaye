@@ -1,6 +1,6 @@
 -- Overlapping privacy checks and clean-up, in two real sessions (see 09_deletion_race for how).
 begin;
-select plan(13);
+select plan(16);
 create extension if not exists dblink with schema extensions;
 create temp table c as
 select gen_random_uuid() as u, gen_random_uuid() as t1, gen_random_uuid() as t2, gen_random_uuid() as t3,
@@ -45,20 +45,38 @@ select is(pg_temp.q('a', format($$select public.finish_check(claim, 'safe', '{}'
 select is(pg_temp.state(t2), 'check_failed', 'it stays unchecked') from c;
 select is(pg_temp.q('setup', format('select result::text from public.privacy_checks where tray_id = %L', t2)), 'timeout', 'its attempt is closed as a timeout') from c;
 
--- An overdue attempt claimed just before the recovery job gets to it -----------------------------------
+-- An overdue attempt claimed after the recovery job has noticed it, but before the job locks it --------
+create function pg_temp.finish_query(p_conn text) returns text language plpgsql as $$
+declare v text; begin
+  select r into v from extensions.dblink_get_result(p_conn) as t(r text);
+  perform r from extensions.dblink_get_result(p_conn) as t(r text);
+  return v; end $$;
 select pg_temp.checking(t3, interval '20 hours') from c;
 select extensions.dblink_exec('setup', format($$update public.privacy_checks set started_at = clock_timestamp() - interval '16 seconds' where tray_id = %L$$, t3)) from c;
 select extensions.dblink_exec('a', 'begin');
 select isnt(pg_temp.q('a', format('select public.claim_check(claim) from public.privacy_checks where tray_id = %L', t3)), null, 'a late request can still start its check') from c;
-select pg_temp.q('setup', 'select private.run_privacy_checks()::text');
+select extensions.dblink_send_query('setup', 'select private.run_privacy_checks()::text');
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('setup'), 1, 'the job has noticed the overdue attempt and waits for the tray');
 select extensions.dblink_exec('a', 'commit');
-select pg_temp.q('setup', 'select private.run_privacy_checks()::text');
-select is(pg_temp.q('setup', format('select coalesce(result::text, %L) from public.privacy_checks where tray_id = %L', 'pending', t3)), 'pending', 'and the job does not give up on it') from c;
+select pg_temp.finish_query('setup');
+select is(pg_temp.q('setup', format('select coalesce(result::text, %L) from public.privacy_checks where tray_id = %L', 'pending', t3)), 'pending', 'then sees that it was claimed and does not give up on it') from c;
 select is(pg_temp.q('a', format($$select public.finish_check(claim, 'safe', '{}', 'test', 1) from public.privacy_checks where tray_id = %L$$, t3)), 'safe', 'so its result counts') from c;
 
 -- No link that could outlast the cutoff
 select pg_temp.q('setup', format($$with x as (update public.trays set status = 'check_failed', check_cutoff_at = now() + interval '119 seconds' where id = %L returning 1) select count(*)::text from x$$, t3)) from c;
 select is(pg_temp.q('setup', format('select count(*)::text from public.viewable_photos(%L, array[%L]::uuid[])', u, t3)), '0', 'an unchecked photo gets no link in its last two minutes') from c;
+
+-- A retry that is due while the account is being deleted ------------------------------------------------
+select pg_temp.q('setup', format($$with x as (update public.trays set next_check_at = clock_timestamp(), check_cutoff_at = clock_timestamp() + interval '20 hours' where id = %L returning 1) select count(*)::text from x$$, t3)) from c;
+select extensions.dblink_exec('a', 'begin');
+select pg_temp.q('a', format('select public.begin_account_deletion(%L)::text', u)) from c;
+select extensions.dblink_send_query('setup', 'select private.run_privacy_checks()::text');
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('setup'), 1, 'a retry waits for an account deletion in progress');
+select extensions.dblink_exec('a', 'commit');
+select pg_temp.finish_query('setup');
+select is(pg_temp.q('setup', format('select count(*)::text from public.privacy_checks where tray_id = %L', t3)), '1', 'and then does not start') from c;
 
 select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and starts_with(name, %L); delete from auth.users where id = %L; commit$$, u, u)) from c;
 select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id = %L', u)), '0', 'the test cleans up after itself') from c;

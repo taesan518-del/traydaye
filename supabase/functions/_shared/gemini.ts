@@ -64,6 +64,29 @@ const unclear = (code: string): Verdict => ({ result: 'error', reasons: [], code
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/**
+ * Whether any object in this JSON names the same field twice. JSON.parse would keep only the last
+ * one, which could hide a contradiction. Only for text that JSON.parse accepts.
+ */
+export function repeatsField(text: string): boolean {
+  const open: Set<string>[] = [];
+  let last = '';
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}[\]:,]/g)) {
+    if (token === '{' || token === '[') open.push(new Set());
+    else if (token === '}' || token === ']') open.pop();
+    else if (token === ':') {
+      const field = JSON.parse(last) as string;
+      const fields = open[open.length - 1];
+      if (!fields || fields.has(field)) return true;
+      fields.add(field);
+    }
+    last = token;
+  }
+  return false;
+}
+
+const PART_FIELDS = ['text', 'thought', 'thoughtSignature'];
+
 /** Only a finished answer with every field present, and nothing else, counts. */
 export function readReply(reply: unknown): Verdict {
   if (!isObject(reply)) return unclear('bad_reply');
@@ -76,13 +99,14 @@ export function readReply(reply: unknown): Verdict {
   let text = '';
   for (const part of parts) {
     if (!isObject(part) || typeof part.text !== 'string') return unclear('bad_reply');
+    if (!Object.keys(part).every((field) => PART_FIELDS.includes(field))) return unclear('bad_reply');
+    if (part.thought !== undefined && typeof part.thought !== 'boolean') return unclear('bad_reply');
     if (part.thought !== true) text += part.text;
   }
-  // JSON.parse keeps only the last of two equal names, which would hide a contradiction.
-  if ((text.match(/"[^"]*"\s*:/g) ?? []).length !== FIELDS.length) return unclear('bad_answer');
   let answer: unknown;
   try {
     answer = JSON.parse(text);
+    if (repeatsField(text)) return unclear('bad_answer');
   } catch {
     return unclear('bad_answer');
   }
@@ -117,7 +141,9 @@ export async function checkPhoto(photoBase64: string, options: CheckOptions): Pr
       await response.body?.cancel();
       return unclear(String(response.status));
     }
-    return readReply(await response.json());
+    const text = await response.text();
+    const reply: unknown = JSON.parse(text);
+    return repeatsField(text) ? unclear('bad_reply') : readReply(reply);
   } catch {
     // The error could quote the request, so only a fixed word is kept.
     return unclear('no_answer');

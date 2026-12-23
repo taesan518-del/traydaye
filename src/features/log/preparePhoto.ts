@@ -34,6 +34,8 @@ function remove(entry: File | Directory): void {
 export function clearTemporaryPhotos(uri?: string): void {
   if (uri) remove(new File(uri));
   remove(new Directory(Paths.cache, 'Camera'));
+  // Left by the photo picker in builds from before slice 02b.
+  remove(new Directory(Paths.cache, 'ImagePicker'));
   remove(new Directory(Paths.cache, 'ImageManipulator'));
   try {
     // Anything written straight into the cache folder.

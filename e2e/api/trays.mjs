@@ -5,11 +5,13 @@
 //   node e2e/api/trays.mjs
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import jpeg from 'jpeg-js';
 
 const env = Object.fromEntries(
   readFileSync('.env.local', 'utf8').split('\n').filter((line) => /^[A-Z]/.test(line)).map((line) => line.split(/=(.*)/s).slice(0, 2)),
@@ -27,14 +29,19 @@ try {
 }
 if (!fakeUrl.endsWith(':54399')) throw new Error('Refusing to run: start the functions with --env-file e2e/fake-gemini.env');
 
-// Gemini, made up. `gemini.answer` decides what it says next.
+// Gemini, made up. `gemini.answer` decides what it says next, but only about this run's own photo.
+// Anyone else's photo in the local database gets no answer, so it stays as it was: unchecked.
 const clearAnswer = { face: false, screen: false, name: false, xray: false, patient_document: false, can_assess: true };
 const gemini = { answer: 'down', requests: [] };
 const fake = createServer((request, response) => {
   let text = '';
   request.on('data', (chunk) => (text += chunk));
   request.on('end', () => {
-    gemini.requests.push({ path: request.url, key: request.headers['x-goog-api-key'], text });
+    if (!text.includes(PHOTO)) {
+      response.writeHead(503).end();
+      return;
+    }
+    gemini.requests.push({ path: request.url, text });
     if (gemini.answer === 'hang') return;
     if (gemini.answer === 'down') {
       response.writeHead(503).end();
@@ -45,8 +52,6 @@ const fake = createServer((request, response) => {
     response.end(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: answer }] } }] }));
   });
 });
-await new Promise((resolve) => fake.listen(54399, resolve));
-
 const { stripJpeg } = await import('../../supabase/functions/_shared/jpeg.ts');
 
 let failures = 0;
@@ -108,9 +113,14 @@ execFileSync('sips', ['-c', '1200', '1200', 'e2e/media/tray.jpg', '--out', squar
 execFileSync('sips', ['-z', '1080', '1080', square]);
 const raw = new Uint8Array(readFileSync(square));
 rmSync(dir, { recursive: true });
-const clean = stripJpeg(raw).bytes;
 const base64 = (bytes) => Buffer.from(bytes).toString('base64');
+const plain = stripJpeg(raw).bytes;
+// This run's own version of it, unlike any photo already stored.
+const pixels = jpeg.decode(plain, { useTArray: true });
+for (let i = 0; i < 4000; i += 1) pixels.data[i] = randomInt(256);
+const clean = stripJpeg(new Uint8Array(jpeg.encode(pixels, 80).data)).bytes;
 const PHOTO = base64(clean);
+await new Promise((resolve) => fake.listen(54399, resolve));
 const today = new Date().toLocaleDateString('en-CA');
 const month = `${today.slice(0, 8)}01`;
 
@@ -285,17 +295,29 @@ try {
     await until(() => sql(`select count(*) from public.privacy_checks where tray_id = '${id}' and result is not null`) !== '0');
     return id;
   };
+  // Somebody else's photo, due a check while the answers below are being made up.
+  const other = (await save(c, { photo: base64(plain) })).data.tray_id;
+  const otherIsDue = () => sql(`update public.trays set next_check_at = now() where id = '${other}' and status = 'check_failed'; select private.run_privacy_checks()`);
+  await until(() => state(other) === 'check_failed -');
   const good = await checked({});
+  otherIsDue();
   check('a photo that passes is kept, private to its owner', state(good) === 'private -' && (await link(good)) === 1, state(good));
   check('Gemini was sent that photo once', gemini.requests.length === 1 && gemini.requests[0].text.includes(PHOTO));
   const sent = gemini.requests.map((r) => r.path + r.text.replace(PHOTO, '')).join();
   check('and nothing about the member or the tray', ![f.id, good, 'Flo', '@example.test'].some((part) => sent.includes(part)));
   check('one log event was queued', sql(`select count(*) from public.analytics_delivery where event = 'log' and tray_id = '${good}'`) === '1');
 
+  await until(() => state(other) === 'check_failed -');
   const bad = await checked({ face: true, name: true });
+  otherIsDue();
   check('a photo that fails is deleted at once', await until(() => state(bad) === 'blocked unsafe' && stored(f.id) === 1 && files(f.id) === 1), state(bad));
   check('it has no link', (await link(bad)) === 0);
   check('its log entry stays', (await total(f)) === 2);
+
+  await until(() => state(other) === 'check_failed -');
+  check('made-up answers never touch a photo that is not from this test',
+    state(other) === 'check_failed -' && stored(c.id) === 1
+      && sql(`select count(*) from public.privacy_checks where tray_id = '${other}' and result = 'error'`) === '3', state(other));
 
   const unchecked = [];
   for (const answer of ['down', 'garbage']) {

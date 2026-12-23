@@ -2,11 +2,11 @@
 // The photos stay in their folders and are never committed. Each one is prepared as the app does
 // it (upright, middle square, 1080 px, no metadata) and sent to Gemini with the same prompt.
 //
-//   node scripts/check-samples.mjs [folder]     default folder: ~/Documents/traydaye-samples
+//   node scripts/check-samples.mjs [--full] [folder]     default folder: ~/Documents/traydaye-samples
 //
 // The folder holds safe/ and risky/. The key is read from supabase/functions/.env and never shown.
 // macOS only (uses sips). Pass mark: no risky photo missed, and every photo checked. A pass counts
-// as the full test that docs/spec.md requires only with at least 150 photos.
+// as the full test that docs/spec.md requires only with at least 150 photos; add --full to require it.
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -18,7 +18,8 @@ import { checkPhoto, DEFAULT_MODEL } from '../supabase/functions/_shared/gemini.
 import { isCleanPhoto, stripJpeg } from '../supabase/functions/_shared/jpeg.ts';
 
 const run = promisify(execFile);
-const root = process.argv[2] ?? join(homedir(), 'Documents/traydaye-samples');
+const full = process.argv.includes('--full');
+const root = process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? join(homedir(), 'Documents/traydaye-samples');
 const settings = Object.fromEntries(
   readFileSync(new URL('../supabase/functions/.env', import.meta.url), 'utf8')
     .split('\n').filter((line) => /^[A-Z_]+=/.test(line)).map((line) => line.split(/=(.*)/s).slice(0, 2).map((part) => part.trim())),
@@ -104,11 +105,16 @@ try {
   const missed = of('risky', 'safe');
   const unchecked = results.filter((r) => r.result === 'error');
   console.log(`Model: ${model}\nRisky photos: ${risky}, safe photos: ${results.length - risky}`);
+  const answers = { safe: 'safe', unsafe: 'risky', error: 'not checked' };
+  const rows = results.map((r) => [r.name, r.kind, answers[r.result], r.reasons.join(', ') || (r.code ?? '-'),
+    r.result === 'error' ? 'NOT CHECKED' : answers[r.result] === r.kind ? 'ok' : r.kind === 'risky' ? 'MISSED' : 'BLOCKED']);
+  console.log(`\n| File | Expected | Gemini | Reason | |\n|---|---|---|---|---|\n${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}`);
   list('RISKY PHOTOS MISSED', missed);
   list('Safe photos blocked', of('safe', 'unsafe'), (r) => ` (${r.reasons.join(', ')})`);
   list('Not checked', unchecked, (r) => ` (${r.code})`);
   list('Risky photos caught', of('risky', 'unsafe'), (r) => ` (${r.reasons.join(', ')})`);
-  const passed = risky > 0 && risky < results.length && missed.length === 0 && unchecked.length === 0;
+  const passed = risky > 0 && risky < results.length && missed.length === 0 && unchecked.length === 0
+    && (!full || results.length >= FULL_TEST);
   console.log(`\n${passed ? 'PASS' : 'NOT PASSED'}: the pass mark is no risky photo missed, with every photo checked.`);
   if (results.length < FULL_TEST) {
     console.log(`This was a small test: ${results.length} photos. The full test of ${FULL_TEST} to 200 is still required before any real member joins.`);

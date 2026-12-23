@@ -56,7 +56,14 @@ try {
   const before = snapshot();
 
   const added = files.filter((file) => file >= FIRST_NEW);
-  added.forEach(migrate);
+  added.forEach((file) => {
+    if (file.startsWith('20261224000400')) {
+      // As an earlier version of this slice could leave an attempt: open, on a tray it gave up on.
+      run(`insert into public.privacy_checks (tray_id, attempt) values ('${tray(3)}', 1)`);
+    }
+    migrate(file);
+  });
+  check('an attempt left open on a finished tray is closed', run(`select result from public.privacy_checks where tray_id = '${tray(3)}'`), 'timeout');
   check(`${added.length} new migrations keep every member, tray, photo and event as it was`, snapshot(), before);
   check('statuses after the upgrade', run('select string_agg(status::text, \' \' order by id) from public.trays'), 'check_failed checking check_failed uploading check_failed');
   check('photos inside their 24 hours are due a check, and no others', run('select string_agg(right(id::text, 1), \' \' order by id) from public.trays where next_check_at is not null'), '1 5');

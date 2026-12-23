@@ -1,4 +1,4 @@
-import { checkPhoto, DEFAULT_MODEL, GEMINI_URL, geminiRequest, readReply, REASONS } from '../../../../supabase/functions/_shared/gemini';
+import { checkPhoto, DEFAULT_MODEL, GEMINI_URL, geminiRequest, readReply, REASONS, repeatsField } from '../../../../supabase/functions/_shared/gemini';
 
 // Gemini is always made up here. No test sends anything to Google.
 
@@ -9,7 +9,7 @@ const reply = (answer: unknown, more: object = {}) => ({
   ],
 });
 const answering = (body: unknown, status = 200) =>
-  jest.fn(async () => ({ ok: status === 200, status, json: async () => body, body: null }) as unknown as Response);
+  jest.fn(async () => ({ ok: status === 200, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), body: null }) as unknown as Response);
 
 it('uses the model named in Google’s documentation', () => {
   expect(DEFAULT_MODEL).toBe('gemini-3.5-flash-lite');
@@ -52,6 +52,8 @@ it.each<[string, unknown]>([
   ['a repeated field in disguise', reply(JSON.stringify(clear).replace('{', '{"f\\u0061ce":true,'))],
   ['a part it does not understand', reply(clear, { content: { parts: [{ text: JSON.stringify(clear) }, { image: 'x' }] } })],
   ['a part that is not an object', reply(clear, { content: { parts: [{ text: JSON.stringify(clear) }, null] } })],
+  ['a part that is also something else', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), functionCall: {} }] } })],
+  ['a thought marker that is not a yes or no', reply(clear, { content: { parts: [{ text: JSON.stringify(clear), thought: 'true' }] } })],
   ['a photo it could not assess', reply({ ...clear, can_assess: false })],
 ])('never passes a photo on %s', (_name, body) => {
   expect(readReply(body)).toMatchObject({ result: 'error', reasons: [] });
@@ -93,4 +95,22 @@ it('leaves the photo unchecked when Google refuses, fails or takes too long', as
     }, 5);
   }));
   await expect(checkPhoto('p', { key: 'k', fetcher: slow as unknown as typeof fetch, timeoutMs: 20 })).resolves.toMatchObject({ code: 'no_answer' });
+});
+
+it('never passes a photo on a reply that contradicts itself before it is read', async () => {
+  const text = (answer: object) => `"text":${JSON.stringify(JSON.stringify(answer))}`;
+  const ask = (raw: string) => checkPhoto('p', { key: 'k', fetcher: answering(raw) });
+  const one = JSON.stringify(reply(clear));
+  await expect(ask(one)).resolves.toEqual({ result: 'safe', reasons: [] });
+  const twoTexts = one.replace(text(clear), `${text({ ...clear, face: true })},${text(clear)}`);
+  expect(twoTexts).not.toBe(one);
+  await expect(ask(twoTexts)).resolves.toEqual({ result: 'error', reasons: [], code: 'bad_reply' });
+  await expect(ask(one.replace('{', '{"candidates":[],'))).resolves.toMatchObject({ result: 'error' });
+  await expect(ask('<html>')).resolves.toMatchObject({ result: 'error', code: 'no_answer' });
+});
+
+it('finds repeated fields and nothing else', () => {
+  expect(repeatsField('{"a":{"b":1},"c":[{"b":1},{"b":"a:, \\"b\\":"}],"b":2}')).toBe(false);
+  expect(repeatsField('{"a":[{"b":1,"b":1}]}')).toBe(true);
+  expect(repeatsField('{"a":1,"\\u0061":2}')).toBe(true);
 });
