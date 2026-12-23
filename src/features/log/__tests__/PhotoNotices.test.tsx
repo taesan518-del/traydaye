@@ -47,3 +47,17 @@ it('looks again a few seconds after a save, when the check has finished', async 
   expect(screen.getByText('A photo was deleted')).toBeTruthy();
   jest.useRealTimers();
 });
+
+it('does not bring a notice back when an earlier request answers after the tap', async () => {
+  jest.useFakeTimers();
+  let answer: (found: object[]) => void = () => undefined;
+  fetched.mockResolvedValueOnce([unsafe]).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  mark.mockResolvedValue(undefined);
+  await render(<PhotoNotices />);
+  await act(async () => jest.advanceTimersByTime(5_000));
+  await fireEvent.press(screen.getByTestId('photo-notice-ok'));
+  await act(async () => answer([unsafe, expired]));
+  expect(screen.getByText('A photo was deleted')).toBeTruthy();
+  expect(screen.queryByText(new RegExp(PHOTO_BLOCKED))).toBeNull();
+  jest.useRealTimers();
+});

@@ -72,11 +72,17 @@ export function readReply(reply: unknown): Verdict {
   if (!Array.isArray(candidates) || candidates.length !== 1 || !isObject(candidates[0])) return unclear('bad_reply');
   const { finishReason, content } = candidates[0];
   if (finishReason !== 'STOP') return unclear('unfinished');
-  const parts = isObject(content) && Array.isArray(content.parts) ? content.parts : [];
-  const texts = parts.filter((part) => isObject(part) && typeof part.text === 'string' && part.thought !== true);
+  const parts: unknown[] = isObject(content) && Array.isArray(content.parts) ? content.parts : [];
+  let text = '';
+  for (const part of parts) {
+    if (!isObject(part) || typeof part.text !== 'string') return unclear('bad_reply');
+    if (part.thought !== true) text += part.text;
+  }
+  // JSON.parse keeps only the last of two equal names, which would hide a contradiction.
+  if ((text.match(/"[^"]*"\s*:/g) ?? []).length !== FIELDS.length) return unclear('bad_answer');
   let answer: unknown;
   try {
-    answer = JSON.parse(texts.map((part) => part.text).join(''));
+    answer = JSON.parse(text);
   } catch {
     return unclear('bad_answer');
   }

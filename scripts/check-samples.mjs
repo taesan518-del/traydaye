@@ -5,7 +5,8 @@
 //   node scripts/check-samples.mjs [folder]     default folder: ~/Documents/traydaye-samples
 //
 // The folder holds safe/ and risky/. The key is read from supabase/functions/.env and never shown.
-// macOS only (uses sips). Pass mark: no risky photo missed, and every photo checked.
+// macOS only (uses sips). Pass mark: no risky photo missed, and every photo checked. A pass counts
+// as the full test that docs/spec.md requires only with at least 150 photos.
 import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -29,6 +30,7 @@ if (!key) {
   process.exit(2);
 }
 
+const FULL_TEST = 150;
 const PHOTO = /\.(jpe?g|png|heic|heif|webp|tiff?)$/i;
 const photosIn = (kind) => {
   const names = readdirSync(join(root, kind)).filter((name) => !name.startsWith('.')).sort();
@@ -108,6 +110,9 @@ try {
   list('Risky photos caught', of('risky', 'unsafe'), (r) => ` (${r.reasons.join(', ')})`);
   const passed = risky > 0 && risky < results.length && missed.length === 0 && unchecked.length === 0;
   console.log(`\n${passed ? 'PASS' : 'NOT PASSED'}: the pass mark is no risky photo missed, with every photo checked.`);
+  if (results.length < FULL_TEST) {
+    console.log(`This was a small test: ${results.length} photos. The full test of ${FULL_TEST} to 200 is still required before any real member joins.`);
+  }
   process.exitCode = passed ? 0 : 1;
 } finally {
   rmSync(work, { recursive: true, force: true });

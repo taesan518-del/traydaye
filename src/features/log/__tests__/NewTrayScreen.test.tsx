@@ -8,14 +8,19 @@ import { today } from '../dates';
 import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED, SETUPS_ONLY } from '../messages';
 
 const mockDismissTo = jest.fn();
+const mockTake = jest.fn(async () => 'file:///a.jpg');
 jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }) }));
 jest.mock('expo-image', () => ({ Image: jest.requireActual('react-native').View }));
 jest.mock('../api', () => ({
   fetchLog: jest.fn().mockResolvedValue({ recent: ['kids'] }),
   saveTray: jest.fn(),
 }));
-jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: jest.fn() }));
-jest.mock('../standInPhoto', () => ({ standInPhoto: () => 'file:///a.jpg' }));
+jest.mock('../TrayCamera', () => {
+  const { Pressable } = jest.requireActual('react-native');
+  return {
+    TrayCamera: ({ onTake }: { onTake: (take: typeof mockTake) => void }) => <Pressable testID="take-photo" onPress={() => onTake(mockTake)} />,
+  };
+});
 jest.mock('../preparePhoto', () => ({ clearTemporaryPhotos: jest.fn(), preparePhoto: jest.fn().mockResolvedValue('cGhvdG8=') }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 
@@ -39,6 +44,17 @@ it('clears the camera’s files when a photo can’t be used', async () => {
   (clearTemporaryPhotos as jest.Mock).mockClear();
   await press('take-photo');
   expect(await screen.findByText(PHOTO_FAILED)).toBeTruthy();
+  expect(clearTemporaryPhotos).toHaveBeenCalled();
+});
+
+it('clears the camera’s files when taking the photo itself fails', async () => {
+  mockTake.mockRejectedValueOnce(new Error('no space'));
+  await render(<NewTrayScreen />);
+  (clearTemporaryPhotos as jest.Mock).mockClear();
+  (preparePhoto as jest.Mock).mockClear();
+  await press('take-photo');
+  expect(await screen.findByText(PHOTO_FAILED)).toBeTruthy();
+  expect(preparePhoto).not.toHaveBeenCalled();
   expect(clearTemporaryPhotos).toHaveBeenCalled();
 });
 

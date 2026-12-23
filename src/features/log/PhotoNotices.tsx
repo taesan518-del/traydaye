@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 
 import { Body, Button, Heading } from '@/lib/ui';
@@ -16,6 +16,8 @@ const LOOK_AGAIN_MS = [5_000, 20_000];
 /** Tells the owner, once, about each photo that was deleted. It stays until they tap OK. */
 export function PhotoNotices() {
   const [notices, setNotices] = useState<Notice[]>([]);
+  // A slow answer from before the tap must not bring a notice back.
+  const seen = useRef(new Set<string>());
 
   useFocusEffect(
     useCallback(() => {
@@ -24,7 +26,7 @@ export function PhotoNotices() {
         // If this fails, the notice waits for the next time.
         fetchNotices().then(
           (found) => {
-            if (active) setNotices(found);
+            if (active) setNotices(found.filter((notice) => !seen.current.has(notice.id)));
           },
           () => undefined,
         );
@@ -46,9 +48,10 @@ export function PhotoNotices() {
 
   async function onSeen() {
     const ids = notices.map((notice) => notice.id);
+    ids.forEach((id) => seen.current.add(id));
     setNotices([]);
     // Not recorded means it shows again, which is better than never.
-    await markNoticesSeen(ids).catch(() => undefined);
+    await markNoticesSeen(ids).catch(() => ids.forEach((id) => seen.current.delete(id)));
   }
 
   return (

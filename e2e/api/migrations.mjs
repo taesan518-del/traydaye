@@ -3,10 +3,11 @@
 // Postgres container and removes it afterwards; the local app data isn't touched.
 // Run from the repo root: node e2e/api/migrations.mjs
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 
 const FIRST_NEW = '20261224000100';
-const DB = 'migration_test';
+const DB = `migration_test_${randomUUID().replaceAll('-', '')}`;
 const inDb = (args, input) =>
   execFileSync('docker', ['exec', '-i', 'supabase_db_traydaye', ...args], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 1e8 });
 const admin = (query) => inDb(['psql', '-U', 'postgres', '-qAtc', query]);
@@ -23,7 +24,6 @@ const files = readdirSync('supabase/migrations').filter((file) => file.endsWith(
 // pg_cron works in one database only, so here a stand-in just remembers what was scheduled.
 const migrate = (file) => run(readFileSync(`supabase/migrations/${file}`, 'utf8').replace(/create extension if not exists pg_cron;/g, ''));
 
-admin(`drop database if exists ${DB}`);
 admin(`create database ${DB}`);
 try {
   run(`create schema extensions; create extension pgcrypto schema extensions; create extension "uuid-ossp" schema extensions;
@@ -71,7 +71,8 @@ try {
   check('the upload under way can still finish', run(`select public.finish_tray('${A}', '${tray(4)}', '1.0.0', 'ios')`), 't');
   check('deleting an account still takes its trays', run(`delete from auth.users where id = '${B}'; select count(*) from public.trays where owner_id = '${B}'`), '0');
 } finally {
-  admin(`drop database if exists ${DB} with (force)`);
+  // Only ever the one created above.
+  admin(`drop database ${DB} with (force)`);
 }
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

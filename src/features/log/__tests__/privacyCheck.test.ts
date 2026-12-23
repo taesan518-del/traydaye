@@ -19,6 +19,11 @@ it('passes a photo only on a clear, complete answer', () => {
   expect(readReply(reply(clear))).toEqual({ result: 'safe', reasons: [] });
 });
 
+it('ignores its private thoughts', () => {
+  const parts = [{ text: 'Is that "a face": no', thought: true }, { text: JSON.stringify(clear), thoughtSignature: 'x' }];
+  expect(readReply(reply(clear, { content: { parts } }))).toEqual({ result: 'safe', reasons: [] });
+});
+
 it.each(REASONS)('fails a photo that shows a %s', (reason) => {
   expect(readReply(reply({ ...clear, [reason]: true }))).toEqual({ result: 'unsafe', reasons: [reason] });
 });
@@ -42,6 +47,11 @@ it.each<[string, unknown]>([
   ['a missing field', reply({ ...clear, face: undefined })],
   ['a field of the wrong type', reply({ ...clear, face: 'false' })],
   ['an extra field', reply({ ...clear, note: 'fine' })],
+  ['two different answers for one field', reply(JSON.stringify(clear).replace('{', '{"face":true,'))],
+  ['the same field twice', reply(JSON.stringify(clear).replace('{', '{"face":false,'))],
+  ['a repeated field in disguise', reply(JSON.stringify(clear).replace('{', '{"f\\u0061ce":true,'))],
+  ['a part it does not understand', reply(clear, { content: { parts: [{ text: JSON.stringify(clear) }, { image: 'x' }] } })],
+  ['a part that is not an object', reply(clear, { content: { parts: [{ text: JSON.stringify(clear) }, null] } })],
   ['a photo it could not assess', reply({ ...clear, can_assess: false })],
 ])('never passes a photo on %s', (_name, body) => {
   expect(readReply(body)).toMatchObject({ result: 'error', reasons: [] });
