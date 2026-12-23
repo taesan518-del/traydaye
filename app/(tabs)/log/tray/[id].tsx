@@ -6,7 +6,9 @@ import { deleteTray, fetchTray, type Tray } from '@/features/log/api';
 import { categoryName } from '@/features/log/categories';
 import { dayName } from '@/features/log/dates';
 import { DELETE_TRAY_UNCONFIRMED, LOAD_FAILED } from '@/features/log/messages';
-import { forgetPhotos, TrayPhoto } from '@/features/log/TrayPhoto';
+import { retakeOf } from '@/features/log/retake';
+import { forgetPhotos, isGone, TrayPhoto } from '@/features/log/TrayPhoto';
+import { useFreshTrays } from '@/features/log/useFreshTrays';
 import { usePhotoLinks } from '@/features/log/usePhotoLinks';
 import { Body, Button, ErrorText, Loading, Screen, Title } from '@/lib/ui';
 
@@ -39,6 +41,8 @@ export default function TrayScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id, attempt]),
   );
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
+  useFreshTrays(tray && !busy ? [tray] : [], attempt, reload);
   // Asking for a link stops as soon as deletion starts.
   const links = usePhotoLinks(tray && !busy && !unconfirmed ? tray.id : '');
 
@@ -67,7 +71,7 @@ export default function TrayScreen() {
     return (
       <Screen testID="tray-screen" underHeader>
         <ErrorText>{LOAD_FAILED}</ErrorText>
-        <Button title="Try again" kind="secondary" onPress={() => setAttempt((count) => count + 1)} />
+        <Button title="Try again" kind="secondary" onPress={reload} />
       </Screen>
     );
   }
@@ -84,6 +88,14 @@ export default function TrayScreen() {
       <TrayPhoto tray={tray} link={links[tray.id]} label={`${categoryName(tray.procedure_category)} tray`} />
       <Title>{categoryName(tray.procedure_category)}</Title>
       <Body testID="tray-date">{dayName(tray.tray_date)}</Body>
+      {isGone(tray) ? (
+        <Button
+          title="Retake"
+          kind="secondary"
+          testID="retake-tray"
+          onPress={() => router.push(retakeOf(tray))}
+        />
+      ) : null}
       <ErrorText testID="delete-tray-error">{unconfirmed ? DELETE_TRAY_UNCONFIRMED : null}</ErrorText>
       <Button
         title={unconfirmed ? 'Try deleting again' : 'Delete tray'}

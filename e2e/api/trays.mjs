@@ -312,6 +312,10 @@ try {
   otherIsDue();
   check('a photo that fails is deleted at once', await until(() => state(bad) === 'blocked unsafe' && stored(f.id) === 1 && files(f.id) === 1), state(bad));
   check('it has no link', (await link(bad)) === 0);
+  const why = await call(`/rest/v1/trays?id=eq.${bad}&select=blocked_for`, f.token, undefined, 'GET');
+  check('its owner can see why', JSON.stringify(why.data?.[0]?.blocked_for) === '["face","name"]', why.data);
+  const { days } = (await call('/rest/v1/rpc/my_log', f.token, { p_month: month })).data;
+  check('the calendar shows the photo that is left, and counts both', days[0].latest === good && days[0].count === 2, days);
   check('its log entry stays', (await total(f)) === 2);
 
   await until(() => state(other) === 'check_failed -');

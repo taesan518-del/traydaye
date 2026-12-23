@@ -115,6 +115,7 @@ A block deletes any pending or accepted friendship in the same transaction. Unbl
 | shared_at | timestamptz null | only `shared` rows have it; cleared on quarantine or deletion |
 | photo_purged_at | timestamptz null | set only after the object's absence is confirmed; the log is kept |
 | purge_reason | enum null | `unsafe`, `check_expired`, `patient_info_report`; set with `photo_purged_at` |
+| blocked_for | enum[] | the coded reasons a `blocked` photo failed its check, copied from `privacy_checks` so its owner can be told; empty otherwise |
 | next_check_at | timestamptz null | when the background retry runs next; set only while `check_failed` and before `check_cutoff_at`; cleared at the cutoff |
 | owner_notice_seen_at | timestamptz null | set once by the owner after seeing the purge notice |
 
@@ -155,7 +156,10 @@ The privacy check, for private logs only. There is no sharing yet.
 - **Displayable photos.** `save-tray` reads the whole JPEG, to its last pixel, before it is stored.
 - **Sending.** `privacy-check` calls `start_send(claim)` just before it sends the photo to Gemini, and `end_send(claim)` after. `start_send` works once per attempt and refuses when the tray or account is being deleted. `delete-tray` and `delete-account` confirm nothing while a photo is being sent (`account_is_sending` for an account).
 - **Trays saved before this slice** and still inside their 24 hours get a first check. They get no `log` event, because the build they came from isn't known. No real member had joined.
-- **Not built:** the owner's "Try again", and any way for a member to read `privacy_checks`.
+- **Calendar.** `my_log` gives each day the latest tray whose photo is still there, or a tray without a photo if none is left. The count is of every tray logged that day.
+- **Reasons.** The owner can read `trays.blocked_for`, never `privacy_checks`.
+- **Retake** opens the camera with the same category and day, and saves a new tray. The first entry stays.
+- **Not built:** the owner's "Try again" (San decided against it, 24 Dec 2026), and any way for a member to read `privacy_checks`.
 
 ### privacy_checks
 | column | type | notes |

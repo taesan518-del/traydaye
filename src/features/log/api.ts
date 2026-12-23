@@ -9,6 +9,7 @@ import type { Day } from './dates';
 // The private log: totals and trays come from the database under row-level security. Saving,
 // deleting and photo links go through Edge Functions. Failures throw.
 
+/** `latest` is the latest tray whose photo is still there, or a tray without one if none is. */
 export type LogDay = { date: Day; count: number; latest: string };
 
 export type LogMonth = {
@@ -27,9 +28,13 @@ export type Tray = {
   status: 'checking' | 'check_failed' | 'private' | 'blocked';
   check_cutoff_at: string;
   photo_purged_at: string | null;
+  /** Why a `blocked` photo failed its check. */
+  blocked_for: BlockReason[];
 };
 
-const TRAY_COLUMNS = 'id, procedure_category, tray_date, status, check_cutoff_at, photo_purged_at';
+export type BlockReason = 'face' | 'screen' | 'name' | 'xray' | 'patient_document';
+
+const TRAY_COLUMNS = 'id, procedure_category, tray_date, status, check_cutoff_at, photo_purged_at, blocked_for';
 
 export async function fetchLog(month: Day): Promise<LogMonth> {
   const { data, error } = await supabase.rpc('my_log', { p_month: month });
@@ -97,13 +102,14 @@ export type Notice = {
   procedure_category: Category;
   tray_date: Day;
   purge_reason: 'unsafe' | 'check_expired';
+  blocked_for: BlockReason[];
 };
 
 /** Trays whose photo was deleted by the privacy rules, and whose owner hasn't been told. */
 export async function fetchNotices(): Promise<Notice[]> {
   const { data, error } = await supabase
     .from('trays')
-    .select('id, procedure_category, tray_date, purge_reason')
+    .select('id, procedure_category, tray_date, purge_reason, blocked_for')
     .not('photo_purged_at', 'is', null)
     .is('owner_notice_seen_at', null)
     .order('photo_purged_at', { ascending: false })

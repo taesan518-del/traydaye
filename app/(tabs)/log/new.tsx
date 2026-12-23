@@ -1,11 +1,11 @@
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchLog, saveTray } from '@/features/log/api';
-import { orderCategories, type Category } from '@/features/log/categories';
-import { dayName, monthOf, today as currentDay } from '@/features/log/dates';
+import { CATEGORIES, orderCategories, type Category } from '@/features/log/categories';
+import { dayName, isDay, monthOf, today as currentDay } from '@/features/log/dates';
 import {
   CHOOSE_CATEGORY,
   PHOTO_FAILED,
@@ -27,11 +27,15 @@ import { colors, radius, spacing, type } from '@/theme';
 export default function NewTrayScreen() {
   const router = useRouter();
   const [today] = useState(currentDay);
+  // Set when a deleted photo is retaken.
+  const retake = useLocalSearchParams<{ category?: string; date?: string }>();
   const [saveKey, setSaveKey] = useState(newSaveKey);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [category, setCategory] = useState<Category | null>(null);
-  const [date, setDate] = useState(today);
-  const [month, setMonth] = useState(() => monthOf(today));
+  const [category, setCategory] = useState<Category | null>(
+    () => CATEGORIES.find(({ id }) => id === retake.category)?.id ?? null,
+  );
+  const [date, setDate] = useState(() => (isDay(retake.date) && retake.date <= today ? retake.date : today));
+  const [month, setMonth] = useState(() => monthOf(date));
   const [pickingDate, setPickingDate] = useState(false);
   const [recent, setRecent] = useState<Category[]>([]);
   const [error, setError] = useState<string | null>(null);

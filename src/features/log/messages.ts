@@ -1,5 +1,7 @@
 // User-facing copy for the log, shared so tests and screens agree.
 
+import type { BlockReason } from './api';
+
 export const LOG_INTRO = 'A private log for dental professionals. Only you can see these trays.';
 export const SETUPS_ONLY = 'Set-ups only, before the patient comes in';
 export const LOAD_FAILED = "We couldn't load your log. Check your connection and try again.";
@@ -17,6 +19,21 @@ export const SAVE_UNCONFIRMED =
 export const DELETE_TRAY_UNCONFIRMED = "We couldn't confirm that your tray was deleted. Try again.";
 export const PHOTO_EXPIRING = "This photo couldn't be checked, so it's being deleted. Your log entry is kept.";
 export const PHOTO_EXPIRED = "This photo couldn't be checked, so it was deleted. Your log entry is kept.";
-export const PHOTO_BLOCKING = "This photo didn't pass the privacy check, so it's being deleted. Your log entry is kept.";
-export const PHOTO_BLOCKED = "This photo didn't pass the privacy check, so it was deleted. Your log entry is kept.";
+export const CHECKING_PHOTO = 'Checking photo';
+
+const SPOTTED: Record<BlockReason, string> = {
+  face: 'a face',
+  screen: 'a screen',
+  name: 'a name',
+  xray: 'an X-ray',
+  patient_document: 'patient paperwork',
+};
+
+/** Why a photo failed its check: "We spotted a face and a screen, so this photo was deleted. …" */
+export function blockedMessage(reasons: BlockReason[], deleted = true): string {
+  const found = reasons.map((reason) => SPOTTED[reason]).filter(Boolean);
+  const list = found.length > 1 ? `${found.slice(0, -1).join(', ')} and ${found[found.length - 1]}` : found[0];
+  const why = list ? `We spotted ${list}` : "This photo didn't pass the privacy check";
+  return `${why}, so ${list ? 'this photo' : 'it'} ${deleted ? 'was' : 'is being'} deleted. Your log entry is kept.`;
+}
 export const PHOTO_UNAVAILABLE = 'Photo unavailable';

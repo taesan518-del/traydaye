@@ -61,7 +61,16 @@ try {
       // As an earlier version of this slice could leave an attempt: open, on a tray it gave up on.
       run(`insert into public.privacy_checks (tray_id, attempt) values ('${tray(3)}', 1)`);
     }
+    if (file.startsWith('20261224000600')) {
+      // A photo that failed its check before the reasons were kept on the tray.
+      run(`insert into public.privacy_checks (tray_id, attempt, claimed_at, result, reasons) values ('${tray(5)}', 1, now(), 'unsafe', '{screen}');
+        update public.trays set status = 'blocked', next_check_at = null where id = '${tray(5)}'`);
+    }
     migrate(file);
+    if (file.startsWith('20261224000600')) {
+      check('an earlier deletion gets its reason', run(`select blocked_for from public.trays where id = '${tray(5)}'`), '{screen}');
+      run(`delete from public.privacy_checks where tray_id = '${tray(5)}'; update public.trays set status = 'check_failed', blocked_for = '{}', next_check_at = now() where id = '${tray(5)}'`);
+    }
   });
   check('an attempt left open on a finished tray is closed', run(`select result from public.privacy_checks where tray_id = '${tray(3)}'`), 'timeout');
   check(`${added.length} new migrations keep every member, tray, photo and event as it was`, snapshot(), before);

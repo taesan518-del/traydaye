@@ -84,11 +84,13 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - Nothing is published if transport, storage or the database fails.
 7. **Retry.** After an `error` or `timeout`, the photo stays owner-only and unshared. The recovery job retries it in the background, only for a live `check_failed` tray with its original photo.
    - Follow the schedule in data-model.md. Attempts are numbered 1 to 9, and the last one starts at 23 h 45 min, so it can finish before the cutoff. Each retry locks the row and creates the next pending attempt together with the move back to `checking`. The same deadline and stale-result rules apply.
-   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or move the cutoff. Not built in slice 02b.
+   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or move the cutoff. San decided on 24 Dec 2026 not to build it for the pilot.
    - A `safe` retry publishes a share-intent tray then, with that time as `shared_at`. An `unsafe` retry purges at once.
    - **The cutoff stands on its own.** From `check_cutoff_at`, a tray without a `safe` result can't be served or retried, because the check compares against the current time and doesn't wait for any job. A `safe` result at or after the cutoff is rejected under the lock.
    - An expiry job clears `next_check_at` and queues a confirmed, retryable purge, even if no retry worker ever ran. If all 9 attempts have failed, the photo still has until the cutoff (slice 02b; the last attempt is 15 minutes before it). `photo_purged_at` is set only once the object is confirmed gone.
    - After the purge, set `purge_reason` to `check_expired` and keep the log. Show the owner a one-time notice in the app plus a label on the log entry: "This photo couldn't be checked, so it was deleted. Your log entry is kept."
+   - After an unsafe photo is purged, the notice and the label say what was spotted, for example: "We spotted a screen, so this photo was deleted. Your log entry is kept." The words come from the coded reasons, never from the model. Both offer Retake.
+   - A photo waiting for its check or a retry has a "Checking photo" label.
    - Stop retrying if the tray is deleted or quarantined or the account is frozen.
    - There is no retry after `unsafe`, `safe`, quarantine or deletion.
    - A private log can't be shared later.

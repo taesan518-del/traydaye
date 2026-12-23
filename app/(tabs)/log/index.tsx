@@ -51,13 +51,14 @@ export default function LogScreen() {
     }, [month, attempt]),
   );
 
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
   const data = log?.data;
   const shown = log?.month === month ? log.data : null;
   const links = usePhotoLinks((shown?.days ?? []).map((day) => day.latest).join(','));
 
   return (
     <Screen testID="log-screen" underHeader>
-      <PhotoNotices />
+      <PhotoNotices onFound={reload} />
       <Body>{LOG_INTRO}</Body>
       <View style={styles.totals}>
         <Total label="Total trays" value={data?.total} testID="total-trays" />
@@ -67,7 +68,7 @@ export default function LogScreen() {
       {failed ? (
         <>
           <ErrorText testID="log-error">{LOAD_FAILED}</ErrorText>
-          <Button title="Try again" kind="secondary" onPress={() => setAttempt((count) => count + 1)} />
+          <Button title="Try again" kind="secondary" onPress={reload} />
         </>
       ) : null}
       <MonthCalendar

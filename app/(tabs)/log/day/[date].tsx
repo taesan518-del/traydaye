@@ -7,6 +7,7 @@ import { categoryName } from '@/features/log/categories';
 import { dayName, isDay } from '@/features/log/dates';
 import { LOAD_FAILED } from '@/features/log/messages';
 import { TrayPhoto } from '@/features/log/TrayPhoto';
+import { useFreshTrays } from '@/features/log/useFreshTrays';
 import { usePhotoLinks } from '@/features/log/usePhotoLinks';
 import { Body, Button, ErrorText, Screen, Title } from '@/lib/ui';
 import { spacing, type } from '@/theme';
@@ -39,6 +40,8 @@ export default function DayScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [date, attempt]),
   );
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
+  useFreshTrays(trays ?? [], attempt, reload);
   const links = usePhotoLinks((trays ?? []).map((tray) => tray.id).join(','));
 
   if (!isDay(date)) return <Redirect href="/log" />;
@@ -48,7 +51,7 @@ export default function DayScreen() {
       {failed ? (
         <>
           <ErrorText>{LOAD_FAILED}</ErrorText>
-          <Button title="Try again" kind="secondary" onPress={() => setAttempt((count) => count + 1)} />
+          <Button title="Try again" kind="secondary" onPress={reload} />
         </>
       ) : null}
       {trays?.length === 0 ? <Body>No trays on this day.</Body> : null}

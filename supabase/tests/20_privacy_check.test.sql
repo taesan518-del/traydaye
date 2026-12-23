@@ -1,7 +1,7 @@
 -- The privacy check: nothing but a clear, timely safe result keeps a photo, and nobody but its owner
 -- learns anything about it.
 begin;
-select plan(76);
+select plan(79);
 delete from auth.users;
 set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
@@ -75,6 +75,7 @@ select ok(pg_temp.viewable(id) and pg_temp.state(id) = 'private', 'and its owner
 create temp table bad as select pg_temp.saved() as id;
 select is(pg_temp.check_as(id, 'unsafe', '{face,screen}'), 'unsafe', 'an unsafe result is recorded') from bad;
 select is((select reasons::text from public.privacy_checks where tray_id = id), '{face,screen}', 'with its coded reasons') from bad;
+select is((select blocked_for::text from public.trays t where t.id = bad.id), '{face,screen}', 'which the tray keeps for its owner') from bad;
 select ok(not pg_temp.viewable(id), 'the photo loses its link at once') from bad;
 select ok(pg_temp.purgeable(id), 'and is purged') from bad;
 select public.settle_trays();
@@ -164,10 +165,12 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000000b2","role":"authenticated"}';
 select throws_ok('select * from public.privacy_checks', '42501', null, 'another member: no check history');
 select is(pg_temp.unseen(), 0, 'another member: sees no notice of the owner''s');
+select is((select count(*)::int from public.trays where blocked_for <> '{}'), 0, 'another member: sees no reason either');
 select throws_ok($$select public.finish_check(gen_random_uuid(), 'safe', '{}', 'x', 1)$$, '42501', null, 'no member can record a result');
 select public.mark_notices_seen(array(select id from bad));
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 select is(pg_temp.unseen(), 2, 'owner: two photos were deleted, and nobody else can dismiss that');
+select is((select blocked_for::text from public.trays t join bad using (id)), '{face,screen}', 'owner: can see why');
 select throws_ok('select * from public.privacy_checks', '42501', null, 'owner: not even their own claims');
 select throws_ok($$update public.trays set status = 'private'$$, '42501', null, 'owner: cannot pass their own photo');
 select public.mark_notices_seen(array(select id from bad));

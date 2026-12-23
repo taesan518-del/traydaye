@@ -1,6 +1,6 @@
 -- Totals, weeks across New Year, calendar days and yearly categories.
 begin;
-select plan(19);
+select plan(24);
 delete from auth.users;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated');
@@ -59,5 +59,21 @@ update public.trays set status = 'deleting' where tray_date = '2027-01-05';
 select is(pg_temp.mine('2027-01-01') ->> 'total', '10', 'a tray being deleted stops counting at once');
 update public.trays set status = 'check_failed', photo_purged_at = now(), purge_reason = 'check_expired' where id = (select id from latest);
 select is(pg_temp.mine('2027-01-01') ->> 'total', '10', 'an entry whose photo was purged still counts');
+
+-- The calendar shows the latest photo that is still there, and counts every tray.
+create function pg_temp.day() returns jsonb language sql as $$ select pg_temp.mine('2027-02-01') -> 'days' -> 0 $$;
+create temp table three as select pg_temp.log('2027-02-01') as first;
+alter table three add second uuid, add third uuid;
+update three set second = pg_temp.log('2027-02-01');
+update three set third = pg_temp.log('2027-02-01');
+update public.trays set status = 'private' where id = (select first from three);
+update public.trays set status = 'blocked', photo_purged_at = now(), purge_reason = 'unsafe' where id = (select third from three);
+select is(pg_temp.day() ->> 'latest', (select second::text from three), 'when the latest photo was deleted, the day shows the one before it');
+update public.trays set status = 'check_failed', saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where id = (select second from three);
+select is(pg_temp.day() ->> 'latest', (select first::text from three), 'nor is a photo shown that is past its 24 hours');
+select is(pg_temp.day() ->> 'count', '3', 'the number still counts every tray');
+update public.trays set status = 'blocked' where id = (select first from three);
+select is(pg_temp.day() ->> 'latest', (select third::text from three), 'with none left it is a tray without a photo, so the square is grey');
+select is(pg_temp.day() ->> 'count', '3', 'and still counts all three');
 select * from finish();
 rollback;

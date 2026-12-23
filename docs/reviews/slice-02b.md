@@ -3,14 +3,18 @@
 Branch `taesan518-del/slice/02b-camera-privacy-check`, built on 24 Dec 2026.
 
 ## Questions for San
-Each has a working choice in place that is easy to undo.
+San answered on 24 Dec 2026, after testing on an iPhone.
 
-1. **Are you comfortable with Google's terms?** Google's Gemini API terms say "You may not use the Services in clinical practice, to provide medical advice". TrayDaye checks photos of tray set-ups for privacy and gives no advice, so I read it as allowed, but I'm not a lawyer. The same terms say paid use isn't used to improve Google's products, that prompts are logged "for a limited period of time" to detect misuse, and that data may be held in any country where Google has facilities. The privacy notice says photos may be processed outside Australia. Please read https://ai.google.dev/gemini-api/terms before any real member joins, and check that your key belongs to a paid-tier project.
-2. **Should members see a "Try again" button for an unchecked photo?** privacy-rules.md describes one. You didn't list it, so I left it out. The server retries by itself up to eight times over 24 hours.
-3. **Should the app say why a photo was deleted?** For now it says the photo didn't pass the privacy check, not whether it was a face, a screen, a name or an X-ray. The reason is stored, so this is a small change.
-4. **Should a tray say "waiting to be checked"?** For now an unchecked photo looks the same as a checked one to its owner.
-5. **After nine failed checks, the photo stays until the 24 hours are up.** privacy-rules.md said to delete it straight away, which would be 15 minutes sooner. You asked for deletion after 24 hours, so I kept one rule and updated the doc.
-6. **The privacy notice covers photos and Gemini only.** It is in Me > Settings, and the camera screen has a one-line version. Joining doesn't show it. The other lines in privacy-rules.md (hosting, PostHog, carrying data over, member search) are still to be added before any real member joins.
+1. **Google's terms: still to do before launch.** The Gemini project is on Tier 1, which is paid. **San still needs to read https://ai.google.dev/gemini-api/terms before any real member joins.** They say "You may not use the Services in clinical practice, to provide medical advice". They also say paid use isn't used to improve Google's products, that prompts are logged "for a limited period of time" to detect misuse, and that data may be held in any country where Google has facilities.
+2. **"Try again" button:** no.
+3. **Saying why a photo was deleted:** yes, in friendly words. Built.
+4. **A label while a photo waits:** yes, "Checking photo". Built.
+5. **After nine failed checks:** keeping the photo until the 24 hours are up is fine.
+6. **The rest of the privacy notice:** written in slice 03.
+
+One new question, with a working choice in place:
+
+7. **Should Retake replace the old entry?** For now it opens the camera with the same category and date, and saves a new tray. The first entry stays and still counts, so a retaken tray counts twice unless the member deletes the first.
 
 ## Photo test with the real Gemini · 24 Dec 2026
 20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after Codex's third review, with the same result for every photo.
@@ -43,11 +47,16 @@ Each has a working choice in place that is easy to undo.
 ## What changed
 - **Camera** (`TrayCamera.tsx`): the reminder, a square preview, Take photo, Retake, and a screen that explains a refusal and opens Settings. The library picker and its package are gone. Simulator test builds use a made-up picture. `metro.config.js` stops any build for a phone or TestFlight that asks for it.
 - **Privacy check:** the Edge Function `privacy-check`, with the prompt and the reading of Gemini's reply in `_shared/gemini.ts`. The model is `gemini-3.5-flash-lite`, confirmed as the stable name in [Google's docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). Change it in one line, or set `GEMINI_MODEL`. It uses `generateContent`, because Google's newer Interactions API stores each request for up to 55 days by default.
-- **Database** (`20261224000100` to `20261224000500`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
+- **Database** (`20261224000100` to `20261224000600`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
 - **save-tray** reads the photo to its last pixel, so a damaged one is refused. A small reader of our own (`_shared/jpegScan.ts`) does this for ordinary JPEGs, because fully decoding one could pass the Edge Function's 2 second processor limit. jpeg-js handles any other kind. The test compares the two on damaged photos.
 - **Deleting** a tray or account waits while one of its photos is on its way to Gemini, 18 seconds at most.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
 - **Sample script:** `node scripts/check-samples.mjs`. **Migration test:** `node e2e/api/migrations.mjs`.
+
+- **After San's iPhone test:**
+  - A calendar day shows its latest photo that is still there. The grey square appears only when none is left, and the number still counts every tray.
+  - A deleted photo says what was spotted, and offers Retake.
+  - A waiting photo has a "Checking photo" label. An open tray or day refreshes itself until the check is over, which also closes finding 6 of Codex's third review.
 
 ## Check results on the final code · 24 Dec 2026
 | Check | Result |
@@ -79,7 +88,7 @@ expo-image-picker is removed.
 1. Me > Settings > Privacy notice: it says photos are sent to Google's Gemini.
 2. Log > Log a tray. Allow the camera. The reminder is above the square preview.
 3. Take photo, Retake, Take photo, pick a category, Save. The tray is in the log.
-4. Photograph a screen or a made-up name label and save it. Within about 20 seconds the Log tab says a photo was deleted. The log entry stays. Tap OK and the notice doesn't come back.
+4. Photograph a screen or a made-up name label and save it. Within about 20 seconds the Log tab says what was spotted and offers Retake. The log entry stays. Tap OK and the notice doesn't come back.
 5. In iPhone Settings, turn Camera off for TrayDaye and open Log a tray: it explains and offers Open Settings.
 
 ## Unsure
@@ -733,11 +742,11 @@ Verdict: must fix 2
 <!-- codex-3 end -->
 
 ### Replies to review 3 (Claude Code)
-This was the last of the three reviews San allowed. **Codex's final verdict is "must fix 2". Both are fixed below, but Codex has not seen those fixes, so it has not approved the final code.** The new migration is `20261224000500`.
+Codex's verdict was "must fix 2". San then allowed a fourth review, below, which covers these fixes. The new migration is `20261224000500`.
 
 1. **Contradictory replies · fixed.** A reply with an error, a blocked or unreadable safety rating, unreadable prompt feedback, a role other than `model`, or an unexpected signature now leaves the photo unchecked. Every example in the finding is a test in `privacyCheck.test.ts`.
 2. **A photo sent after deletion · fixed.** `privacy-check` asks the database (`start_send`) just before it sends. That refuses once deletion has begun. Otherwise it records that the photo is being sent, and deletion isn't confirmed until that is over. Tests: `23_sending`, and a real deletion during a slow check in `trays.mjs`.
 3. **A retry that waits past the cutoff · fixed.** It reads the clock again once it has the lock.
 4. **Recovery can wait for another tray's lock · not fixed, can wait.** It can delay other retries and clean-up for a moment. No photo is shown for longer, because links have their own cutoff.
 5. **The live test uses up retries of other local trays · not fixed, can wait.** It affects local test data only. Don't run `trays.mjs` while a local tray you care about is waiting for its check.
-6. **An open tray screen can show an old result · not fixed, can wait.** The photo still disappears on time, but its explanation can be out of date until the screen is opened again.
+6. **An open tray screen can show an old result · fixed later the same day**, after San's iPhone test. Tests: `TrayScreen.test.tsx`.

@@ -2,18 +2,20 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { useEffect } from 'react';
 
 import { fetchNotices, markNoticesSeen } from '../api';
-import { PHOTO_BLOCKED, PHOTO_EXPIRED } from '../messages';
+import { blockedMessage, PHOTO_EXPIRED } from '../messages';
 import { PhotoNotices } from '../PhotoNotices';
 
+const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush }),
   useFocusEffect: (effect: () => void) => jest.requireActual<{ useEffect: typeof useEffect }>('react').useEffect(effect, [effect]),
 }));
 jest.mock('../api', () => ({ fetchNotices: jest.fn(), markNoticesSeen: jest.fn() }));
 
 const fetched = fetchNotices as jest.Mock;
 const mark = markNoticesSeen as jest.Mock;
-const unsafe = { id: 'a', procedure_category: 'endo', tray_date: '2026-12-23', purge_reason: 'unsafe' };
-const expired = { id: 'b', procedure_category: 'exam', tray_date: '2026-12-22', purge_reason: 'check_expired' };
+const unsafe = { id: 'a', procedure_category: 'endo', tray_date: '2026-12-23', purge_reason: 'unsafe', blocked_for: ['screen'] };
+const expired = { id: 'b', procedure_category: 'exam', tray_date: '2026-12-22', purge_reason: 'check_expired', blocked_for: [] };
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -30,7 +32,7 @@ it('says which photos were deleted and why, until the owner taps OK', async () =
   mark.mockResolvedValue(undefined);
   await render(<PhotoNotices />);
   expect(await screen.findByText('2 photos were deleted')).toBeTruthy();
-  expect(screen.getByText(`Endo, 23 December 2026: ${PHOTO_BLOCKED}`)).toBeTruthy();
+  expect(screen.getByText('Endo, 23 December 2026: We spotted a screen, so this photo was deleted. Your log entry is kept.')).toBeTruthy();
   expect(screen.getByText(new RegExp(PHOTO_EXPIRED))).toBeTruthy();
   expect(mark).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByTestId('photo-notice-ok'));
@@ -58,6 +60,28 @@ it('does not bring a notice back when an earlier request answers after the tap',
   await fireEvent.press(screen.getByTestId('photo-notice-ok'));
   await act(async () => answer([unsafe, expired]));
   expect(screen.getByText('A photo was deleted')).toBeTruthy();
-  expect(screen.queryByText(new RegExp(PHOTO_BLOCKED))).toBeNull();
+  expect(screen.queryByText(new RegExp(blockedMessage(['screen'])))).toBeNull();
+  jest.useRealTimers();
+});
+
+it('offers to retake each photo, which dismisses only that one', async () => {
+  fetched.mockResolvedValue([unsafe, expired]);
+  mark.mockResolvedValue(undefined);
+  await render(<PhotoNotices />);
+  await fireEvent.press(await screen.findByTestId('retake-a'));
+  expect(mark).toHaveBeenCalledWith(['a']);
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { category: 'endo', date: '2026-12-23' } });
+  expect(screen.getByText('A photo was deleted')).toBeTruthy();
+  expect(screen.getByText(new RegExp(PHOTO_EXPIRED))).toBeTruthy();
+});
+
+it('says once that a new notice was found, so the calendar can catch up', async () => {
+  jest.useFakeTimers();
+  fetched.mockResolvedValue([unsafe]);
+  const onFound = jest.fn();
+  await render(<PhotoNotices onFound={onFound} />);
+  await act(async () => jest.advanceTimersByTime(20_000));
+  expect(fetched).toHaveBeenCalledTimes(3);
+  expect(onFound).toHaveBeenCalledTimes(1);
   jest.useRealTimers();
 });

@@ -9,7 +9,8 @@ import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFI
 
 const mockDismissTo = jest.fn();
 const mockTake = jest.fn(async () => 'file:///a.jpg');
-jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }) }));
+let mockParams = {};
+jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }), useLocalSearchParams: () => mockParams }));
 jest.mock('expo-image', () => ({ Image: jest.requireActual('react-native').View }));
 jest.mock('../api', () => ({
   fetchLog: jest.fn().mockResolvedValue({ recent: ['kids'] }),
@@ -34,6 +35,7 @@ async function open() {
 }
 
 beforeEach(() => {
+  mockParams = {};
   save.mockReset();
   mockDismissTo.mockReset();
 });
@@ -144,4 +146,19 @@ it('does not allow a retake while a save is unconfirmed', async () => {
   await screen.findByText(SAVE_UNCONFIRMED);
   await press('retake-photo');
   expect(screen.getByTestId('photo-preview')).toBeTruthy();
+});
+
+it('keeps the category and day of a photo being retaken, but never a day to come', async () => {
+  save.mockResolvedValue('saved');
+  mockParams = { category: 'endo', date: '2026-12-01' };
+  await open();
+  await press('save-tray');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ category: 'endo', date: '2026-12-01' }));
+  await screen.unmount();
+
+  mockParams = { category: 'nonsense', date: '2999-01-01' };
+  await open();
+  await press('choose-exam');
+  await press('save-tray');
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'exam', date: today() }));
 });
