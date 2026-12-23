@@ -17,7 +17,7 @@ One new question, with a working choice in place:
 7. **Should Retake replace the old entry?** For now it opens the camera with the same category and date, and saves a new tray. The first entry stays and still counts, so a retaken tray counts twice unless the member deletes the first.
 
 ## Photo test with the real Gemini · 24 Dec 2026
-20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after Codex's third review, with the same result for every photo.
+20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after Codex's fourth review, with no risky photo missed and no safe photo blocked.
 
 | File | Expected | Gemini | Reason | |
 |---|---|---|---|---|
@@ -62,10 +62,10 @@ One new question, with a working choice in place:
 | Check | Result |
 |---|---|
 | `npm run typecheck`, `npm run lint` | pass |
-| `npm test` | pass, 172 tests |
-| `supabase test db` | pass, 785 tests |
-| `node e2e/api/migrations.mjs` | pass: 5 new migrations on a database with members and trays |
-| `node e2e/api/trays.mjs` | pass, 83 checks with a made-up Gemini. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
+| `npm test` | pass, 187 tests |
+| `supabase test db` | pass, 803 tests |
+| `node e2e/api/migrations.mjs` | pass: 7 new migrations on a database with members and trays |
+| `node e2e/api/trays.mjs` | pass, 85 checks with a made-up Gemini. One run before the last changes failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
 | `maestro test e2e/` | pass, 6 of 6 flows on the first attempt (iPhone 18 Pro simulator, Release build). No failures to record |
 | 20 real photos | pass: 0 of 10 risky missed, 0 of 10 safe blocked |
 
