@@ -71,3 +71,20 @@ it('reads a real camera-style photo, and leaves other kinds to the full decoder'
   progressive[Buffer.from(tray).indexOf(Buffer.from([0xff, 0xc0])) + 1] = 0xc2;
   expect(readsToEnd(progressive)).toBeNull();
 });
+
+it('refuses damage around the picture data, by itself or with the full decoder', () => {
+  const at = scan - (good[scan - 11] === 0xda ? 12 : 14);
+  expect([good[at], good[at + 1]]).toEqual([0xff, 0xda]);
+  const body = good.subarray(0, good.length - 2);
+  const longer = glue(good.subarray(0, scan), Uint8Array.from([0]), good.subarray(scan));
+  longer[at + 3] = good[at + 3]! + 1;
+  const odd = [
+    glue(body, Uint8Array.from([0xff, 0xda, 0, 8, 1, 9, 0, 0, 63, 0]), end),
+    glue(body, Uint8Array.from([0xff, 0xdb, 0, 5, 0x20, 1, 2]), end),
+    longer,
+  ];
+  for (const photo of odd) {
+    expect(readsToEnd(photo)).not.toBe(true);
+    expect(isDisplayablePhoto(photo)).toBe(false);
+  }
+});

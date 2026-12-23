@@ -19,6 +19,7 @@ export default function DayScreen() {
   const [trays, setTrays] = useState<Tray[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -29,9 +30,12 @@ export default function DayScreen() {
           if (!active) return;
           setTrays(found);
           setFailed(false);
+          setSettled((count) => count + 1);
         },
         () => {
-          if (active) setFailed(true);
+          if (!active) return;
+          setFailed(true);
+          setSettled((count) => count + 1);
         },
       );
       return () => {
@@ -41,7 +45,7 @@ export default function DayScreen() {
     }, [date, attempt]),
   );
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
-  useFreshTrays(trays ?? [], attempt, reload);
+  useFreshTrays(trays ?? [], settled, reload);
   const links = usePhotoLinks((trays ?? []).map((tray) => tray.id).join(','));
 
   if (!isDay(date)) return <Redirect href="/log" />;

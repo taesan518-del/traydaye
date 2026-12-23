@@ -42,10 +42,10 @@ try {
       ('${A}', 'a@example.test', now(), 'authenticated', 'authenticated'), ('${B}', 'b@example.test', now(), 'authenticated', 'authenticated');
     insert into public.profiles (id, display_name, friend_code) values ('${A}', 'Alex', 'AAAA2222'), ('${B}', 'Bea', 'BBBB3333');
     insert into public.analytics_delivery (actor_id, event, app_version, platform) values ('${A}', 'sign_up', '1.0.0', 'ios'), ('${B}', 'sign_up', '1.0.0', 'ios');
-    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select ('10000000-0000-0000-0000-00000000000' || n)::uuid, case when n < 5 then '${A}'::uuid else '${B}' end, gen_random_uuid(), 'endo', ('2026-12-0' || n)::date from generate_series(1, 5) n;
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select ('10000000-0000-0000-0000-00000000000' || n)::uuid, case when n < 5 then '${A}'::uuid else '${B}' end, gen_random_uuid(), 'endo', ('2026-12-0' || n)::date from generate_series(1, 6) n;
     insert into storage.objects (bucket_id, name) select 'tray-photos', owner_id || '/' || id || '.jpg' from public.trays where id <> '${tray(3)}';
-    -- 1 fresh, 2 past its day but not yet purged, 3 already purged, 4 uploading, 5 another member's
-    update public.trays set status = 'checking', saved_at = now() - interval '2 hours', check_cutoff_at = now() + interval '22 hours' where id in ('${tray(1)}', '${tray(5)}');
+    -- 1 fresh, 2 past its day but not yet purged, 3 already purged, 4 uploading, 5 another member's, 6 theirs too, and fails its check during the upgrade
+    update public.trays set status = 'checking', saved_at = now() - interval '2 hours', check_cutoff_at = now() + interval '22 hours' where id in ('${tray(1)}', '${tray(5)}', '${tray(6)}');
     update public.trays set status = 'checking', saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where id = '${tray(2)}';
     update public.trays set status = 'check_failed', saved_at = now() - interval '3 days', check_cutoff_at = now() - interval '2 days', photo_purged_at = now(), purge_reason = 'check_expired' where id = '${tray(3)}';`);
   const snapshot = () => run(`select md5(string_agg(r, '|' order by r)) from (
@@ -63,21 +63,18 @@ try {
     }
     if (file.startsWith('20261224000600')) {
       // A photo that failed its check before the reasons were kept on the tray.
-      run(`insert into public.privacy_checks (tray_id, attempt, claimed_at, result, reasons) values ('${tray(5)}', 1, now(), 'unsafe', '{screen}');
-        update public.trays set status = 'blocked', next_check_at = null where id = '${tray(5)}'`);
+      run(`insert into public.privacy_checks (tray_id, attempt, claimed_at, result, reasons) values ('${tray(6)}', 1, now(), 'unsafe', '{screen}');
+        update public.trays set status = 'blocked', next_check_at = null where id = '${tray(6)}'`);
     }
     migrate(file);
-    if (file.startsWith('20261224000600')) {
-      check('an earlier deletion gets its reason', run(`select blocked_for from public.trays where id = '${tray(5)}'`), '{screen}');
-      run(`delete from public.privacy_checks where tray_id = '${tray(5)}'; update public.trays set status = 'check_failed', blocked_for = '{}', next_check_at = now() where id = '${tray(5)}'`);
-    }
   });
   check('an attempt left open on a finished tray is closed', run(`select result from public.privacy_checks where tray_id = '${tray(3)}'`), 'timeout');
   check(`${added.length} new migrations keep every member, tray, photo and event as it was`, snapshot(), before);
-  check('statuses after the upgrade', run('select string_agg(status::text, \' \' order by id) from public.trays'), 'check_failed checking check_failed uploading check_failed');
+  check('statuses after the upgrade', run('select string_agg(status::text, \' \' order by id) from public.trays'), 'check_failed checking check_failed uploading check_failed blocked');
+  check('a photo that failed its check has its reason, and its history', run(`select t.blocked_for, c.attempt, c.result, c.reasons from public.trays t join public.privacy_checks c on c.tray_id = t.id where t.id = '${tray(6)}'`), '{screen}|1|unsafe|{screen}');
   check('photos inside their 24 hours are due a check, and no others', run('select string_agg(right(id::text, 1), \' \' order by id) from public.trays where next_check_at is not null'), '1 5');
   check('those photos can still be seen by their owner', run(`select count(*) from public.viewable_photos('${A}', array['${tray(1)}', '${tray(2)}', '${tray(3)}', '${tray(4)}']::uuid[])`), '1');
-  check('only the photo past its day is purged', run('select public.photos_to_purge(100)'), `${A}/${tray(2)}.jpg`);
+  check('only the photo past its day and the unsafe one are purged', run('select p from public.photos_to_purge(100) p order by p'), `${A}/${tray(2)}.jpg\n${B}/${tray(6)}.jpg`);
   check('an earlier deletion still gets its one notice', run('select count(*) from public.trays where photo_purged_at is not null and owner_notice_seen_at is null'), '1');
   check('totals count the same trays', run(`set role authenticated; set request.jwt.claims to '{"sub":"${A}","role":"authenticated"}'; select public.my_log('2026-12-01') ->> 'total'`), '3');
   check('both jobs are scheduled', run('select count(*) from cron.job where jobname in (\'run-privacy-checks\', \'sweep-photos\')'), '2');

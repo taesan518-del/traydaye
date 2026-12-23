@@ -120,3 +120,16 @@ it('swaps an open photo for the reason and Retake when it fails its check', asyn
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { category: 'endo', date: '2026-12-23' } });
   jest.useRealTimers();
 });
+
+it('still updates on a connection slower than the time between refreshes', async () => {
+  jest.useFakeTimers();
+  const after = (ms: number, found: object) => () => new Promise((resolve) => setTimeout(() => resolve(found), ms));
+  (fetchTray as jest.Mock).mockImplementationOnce(after(6_000, tray)).mockImplementation(after(6_000, { ...tray, status: 'private' }));
+  await render(<TrayScreen />);
+  await act(async () => jest.advanceTimersByTime(6_000));
+  expect(screen.getByText('Checking photo')).toBeTruthy();
+  for (let second = 0; second < 12; second += 1) await act(async () => jest.advanceTimersByTime(1_000));
+  expect(screen.queryByText('Checking photo')).toBeNull();
+  expect(fetchTray).toHaveBeenCalledTimes(2);
+  jest.useRealTimers();
+});

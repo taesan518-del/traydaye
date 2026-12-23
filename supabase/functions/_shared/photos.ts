@@ -23,14 +23,15 @@ export async function settle(): Promise<void> {
 }
 
 /**
- * Asks until the answer is yes, for a little longer than a photo can take to be checked. Deletion
- * uses it to wait for a photo that is on its way to Gemini.
+ * Runs the database step that begins a deletion. It is refused while a photo of the tray or account
+ * may be on its way to Gemini, so this asks again for a little longer than that can last.
  */
-export async function waitUntil(done: () => Promise<boolean>): Promise<boolean> {
+export async function beginDeletion<T>(step: () => PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
   const until = Date.now() + 18_000;
   for (;;) {
-    if (await done()) return true;
-    if (Date.now() > until) return false;
+    const { data, error } = await step();
+    if (!error) return data;
+    if (error.code !== '55006' || Date.now() > until) throw error;
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
 }

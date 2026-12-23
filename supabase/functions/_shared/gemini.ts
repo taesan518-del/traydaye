@@ -85,34 +85,43 @@ export function repeatsField(text: string): boolean {
   return false;
 }
 
+const hasOnly = (value: Record<string, unknown>, fields: string[]) =>
+  Object.keys(value).every((field) => fields.includes(field));
+
 /** Whether Google's own ratings are unreadable, or say that something was blocked. */
 function isBlocked({ safetyRatings }: Record<string, unknown>): boolean {
   if (safetyRatings === undefined) return false;
-  return !Array.isArray(safetyRatings) || safetyRatings.some((rating) => !isObject(rating) || (rating.blocked ?? false) !== false);
+  return !Array.isArray(safetyRatings)
+    || safetyRatings.some((rating) => !isObject(rating) || ('blocked' in rating && rating.blocked !== false));
 }
 
+// The only fields a plain answer has. A refusal, a warning or anything new to us leaves the photo
+// unchecked. If Google adds a field, checks fail with `bad_reply` in the function's log until it
+// is reviewed and listed here.
+const REPLY_FIELDS = ['candidates', 'promptFeedback', 'usageMetadata', 'modelVersion', 'modelStatus', 'responseId'];
+const CANDIDATE_FIELDS = ['content', 'finishReason', 'index', 'safetyRatings', 'tokenCount', 'avgLogprobs'];
 const PART_FIELDS = ['text', 'thought', 'thoughtSignature'];
 
 /** Only a finished answer with every field present, and nothing else, counts. */
 export function readReply(reply: unknown): Verdict {
-  if (!isObject(reply)) return unclear('bad_reply');
-  if ('error' in reply) return unclear('bad_reply');
+  if (!isObject(reply) || !hasOnly(reply, REPLY_FIELDS)) return unclear('bad_reply');
   if (reply.promptFeedback !== undefined) {
     if (!isObject(reply.promptFeedback)) return unclear('bad_reply');
-    if ('blockReason' in reply.promptFeedback || isBlocked(reply.promptFeedback)) return unclear('refused');
+    if (!hasOnly(reply.promptFeedback, ['safetyRatings']) || isBlocked(reply.promptFeedback)) return unclear('refused');
   }
   const candidates = reply.candidates;
   if (!Array.isArray(candidates) || candidates.length !== 1 || !isObject(candidates[0])) return unclear('bad_reply');
   const { finishReason, content } = candidates[0];
   if (finishReason !== 'STOP') return unclear('unfinished');
+  if (!hasOnly(candidates[0], CANDIDATE_FIELDS)) return unclear('bad_reply');
   if (isBlocked(candidates[0])) return unclear('refused');
-  if (!isObject(content) || !Array.isArray(content.parts)) return unclear('bad_reply');
+  if (!isObject(content) || !hasOnly(content, ['role', 'parts']) || !Array.isArray(content.parts)) return unclear('bad_reply');
   if (content.role !== undefined && content.role !== 'model') return unclear('bad_reply');
   const parts: unknown[] = content.parts;
   let text = '';
   for (const part of parts) {
     if (!isObject(part) || typeof part.text !== 'string') return unclear('bad_reply');
-    if (!Object.keys(part).every((field) => PART_FIELDS.includes(field))) return unclear('bad_reply');
+    if (!hasOnly(part, PART_FIELDS)) return unclear('bad_reply');
     if (part.thought !== undefined && typeof part.thought !== 'boolean') return unclear('bad_reply');
     if (part.thoughtSignature !== undefined && typeof part.thoughtSignature !== 'string') return unclear('bad_reply');
     if (part.thought !== true) text += part.text;

@@ -25,7 +25,7 @@ function huffmanTable(counts: Uint8Array, symbols: Uint8Array): Uint16Array | nu
 
 /**
  * True if every block of the picture is there and valid, false if not. Null for a kind of JPEG
- * this doesn't read (progressive, or in several scans). Expects bytes that stripJpeg accepts.
+ * this doesn't read (progressive, or in several scans), or with anything unusual after the picture. Expects bytes that stripJpeg accepts.
  */
 export function readsToEnd(jpeg: Uint8Array): boolean | null {
   const u8 = (at: number) => jpeg[at] ?? 0;
@@ -77,10 +77,15 @@ export function readsToEnd(jpeg: Uint8Array): boolean | null {
       components = sampling.map(({ id, h, v, quant }) => ({ id, quant, blocks: one ? 1 : h * v }));
     } else if (marker === 0xda) {
       if (components.length === 0 || units === 0) return false;
-      if (u8(p) !== components.length) return null;
+      const count = u8(p);
+      if (count !== components.length) return null;
+      if (end !== p + 4 + count * 2) return false;
+      // The settings every ordinary JPEG has: all 64 values, in one go.
+      if (u8(end - 3) !== 0 || u8(end - 2) !== 63 || u8(end - 1) !== 0) return null;
+      if (new Set(components.map(({ id }) => id)).size !== count) return null;
       const blocks: { dc: Uint16Array; ac: Uint16Array }[] = [];
       for (let i = 0; i < components.length; i += 1) {
-        const component = components.find(({ id }) => id === u8(p + 1 + i * 2));
+        const component = components[i]?.id === u8(p + 1 + i * 2) ? components[i] : undefined;
         const tables = u8(p + 2 + i * 2);
         const d = dc[tables >> 4];
         const a = ac[tables & 15];
@@ -99,7 +104,7 @@ export function readsToEnd(jpeg: Uint8Array): boolean | null {
 function readScan(
   jpeg: Uint8Array, start: number, units: number,
   blocks: { dc: Uint16Array; ac: Uint16Array }[], restartEvery: number,
-): boolean {
+): boolean | null {
   // The data up to the next marker, without the zero that follows each 0xff. Three spare bytes
   // let the last codes be looked up; reading into them is caught by `limit`.
   const data = new Uint8Array(jpeg.length - start + 3);
@@ -149,8 +154,10 @@ function readScan(
       }
     }
     left -= count;
-    if (left === 0) return true;
+    // At most the padding of the last byte may be left over.
+    if (limit - bit >= 8) return null;
     while (jpeg[at + 1] === 0xff) at += 1;
+    if (left === 0) return jpeg[at + 1] === 0xd9 && at + 2 === jpeg.length ? true : null;
     if (jpeg[at + 1] !== 0xd0 + (restart & 7)) return false;
     restart += 1;
     at += 2;

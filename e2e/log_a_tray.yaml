@@ -75,6 +75,8 @@ name: A member logs a tray and deletes it
     visible:
       id: tray-photo
     timeout: 20000
+# The made-up Gemini isn't answering, so the photo is still waiting for its check.
+- assertVisible: Checking photo
 - scrollUntilVisible:
     element:
       id: delete-tray

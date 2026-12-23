@@ -1,7 +1,7 @@
--- Codex review 3: no photo is sent for checking once its deletion has begun, and deletion is not
--- confirmed while one is being sent.
+-- Codex reviews 3 and 4: deletion can't begin while a photo may be on its way to Gemini, and no photo
+-- is sent once it has begun.
 begin;
-select plan(21);
+select plan(30);
 delete from auth.users;
 set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
@@ -24,7 +24,7 @@ create function pg_temp.remove(p_tray uuid) returns void language sql as $$
   delete from storage.objects where bucket_id = 'tray-photos' and name like '%/' || p_tray || '.jpg' $$;
 
 select ok(not has_function_privilege('authenticated', f, 'execute') and has_function_privilege('service_role', f, 'execute'), f || ' is service-only')
-from unnest(array['public.start_send(uuid)', 'public.end_send(uuid)', 'public.account_is_sending(uuid)']) f;
+from unnest(array['public.start_send(uuid)', 'public.end_send(uuid)', 'public.hold_sending(uuid)', 'public.begin_tray_deletion(uuid, uuid)', 'public.begin_account_deletion(uuid)']) f;
 select is(public.start_send(gen_random_uuid()), null, 'a guessed claim sends nothing');
 
 -- Deleted before it was sent
@@ -40,22 +40,28 @@ create temp table during as select pg_temp.claimed() as id;
 create temp table sent as select pg_temp.send(id) as ms from during;
 select ok(ms between 13000 and 15000, 'a live photo may be sent, for what is left of its 15 seconds') from sent;
 select is(pg_temp.send(id), null, 'once') from during;
-select public.begin_tray_deletion(:'a', id) from during;
+-- From here the go-ahead may still be on its way back to privacy-check, so the photo may yet be sent.
+select throws_ok(format('select public.begin_tray_deletion(%L, %L)', :'a', id), '55006', null, 'its deletion cannot begin meanwhile') from during;
+select is((select status::text from public.trays t where t.id = during.id), 'checking', 'and nothing is frozen or removed') from during;
+select pg_temp.done(id) from during;
+select isnt(public.begin_tray_deletion(:'a', id), null, 'it begins as soon as the sending is over') from during;
 select pg_temp.remove(id) from during;
 select public.settle_trays();
-select ok(public.tray_exists(id), 'deletion is not confirmed while the photo is being sent') from during;
-select pg_temp.done(id) from during;
+select ok(not public.tray_exists(id), 'and is confirmed') from during;
+create temp table other as select pg_temp.claimed() as id;
+select pg_temp.send(id) from other;
+select is(public.begin_tray_deletion(gen_random_uuid(), id), null, 'someone else learns nothing about a photo being sent') from other;
+
+-- Were a tray ever marked as deleting during a send, its row would still wait
+update public.trays set status = 'deleting' where id = (select id from other);
+select pg_temp.remove(id) from other;
 select public.settle_trays();
-select ok(not public.tray_exists(id), 'but is as soon as that ends') from during;
+select ok(public.tray_exists(id), 'deletion is never confirmed while the photo is being sent') from other;
 
 -- A worker that vanished
-create temp table lost as select pg_temp.claimed() as id;
-select pg_temp.send(id) from lost;
-select public.begin_tray_deletion(:'a', id) from lost;
-select pg_temp.remove(id) from lost;
-update public.privacy_checks set sending_until = clock_timestamp() where tray_id = (select id from lost);
+update public.privacy_checks set sending_until = clock_timestamp() where tray_id = (select id from other);
 select public.settle_trays();
-select ok(not public.tray_exists(id), 'a worker that never reports back holds nothing up after its time') from lost;
+select ok(not public.tray_exists(id), 'a worker that never reports back holds nothing up after its time') from other;
 
 -- Too late to send
 create temp table late as select pg_temp.claimed() as id;
@@ -72,23 +78,28 @@ select is(pg_temp.send(id), null, 'nor after its 24 hours') from past;
 -- Account deletion
 create temp table mine as select pg_temp.claimed() as id;
 create temp table unsent as select pg_temp.claimed() as id;
-select is(public.account_is_sending(:'a'), false, 'nothing is being sent');
 select pg_temp.send(id) from mine;
-select public.begin_account_deletion(:'a');
-select is(public.account_is_sending(:'a'), true, 'a frozen account with a photo being sent has to wait');
-select is(pg_temp.send(id), null, 'and cannot start another') from unsent;
+select public.hold_sending(:'a');
+select throws_ok(format('select public.begin_account_deletion(%L)', :'a'), '55006', null, 'an account cannot be frozen while a photo is being sent');
+select ok(not private.is_deleting(:'a'), 'so its deletion has not begun');
+select is(pg_temp.send(id), null, 'and it cannot start sending another, which would hold it up again') from unsent;
 select pg_temp.done(id) from mine;
-select is(public.account_is_sending(:'a'), false, 'then it can be removed');
+select lives_ok(format('select public.begin_account_deletion(%L)', :'a'), 'then it is frozen');
+select is(pg_temp.send(id), null, 'and nothing more is sent') from unsent;
+select lives_ok(format('select public.begin_account_deletion(%L)', :'a'), 'beginning again is harmless');
 select pg_temp.done(id) from mine;
 select ok((select sending_until <= clock_timestamp() from public.privacy_checks where tray_id = id), 'ending twice changes nothing') from mine;
+select public.hold_sending(gen_random_uuid());
+select is((select count(*)::int from private.send_holds), 1, 'an unknown account holds nothing');
 
 -- A finished check leaves nothing in transit
 update public.profiles set deleting_at = null;
 delete from private.account_deletions;
+update private.send_holds set held_until = clock_timestamp();
 create temp table normal as select pg_temp.claimed() as id;
 select pg_temp.send(id) from normal;
 select pg_temp.done(id) from normal;
-select is(public.finish_check((select claim from public.privacy_checks where tray_id = id), 'safe', '{}', 'gemini-test', 1), 'safe', 'the usual order still passes a photo') from normal;
+select is(public.finish_check((select claim from public.privacy_checks where tray_id = id), 'safe', '{}', 'gemini-test', 1), 'safe', 'once a hold has run out, the usual order still passes a photo') from normal;
 select is(private.is_sending(id), false, 'and leaves nothing being sent') from normal;
 select * from finish();
 rollback;

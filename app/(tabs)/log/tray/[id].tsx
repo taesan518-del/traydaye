@@ -19,6 +19,7 @@ export default function TrayScreen() {
   const [tray, setTray] = useState<Tray | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(0);
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
 
@@ -30,9 +31,12 @@ export default function TrayScreen() {
           if (!active) return;
           setTray(found);
           setFailed(false);
+          setSettled((count) => count + 1);
         },
         () => {
-          if (active) setFailed(true);
+          if (!active) return;
+          setFailed(true);
+          setSettled((count) => count + 1);
         },
       );
       return () => {
@@ -42,7 +46,7 @@ export default function TrayScreen() {
     }, [id, attempt]),
   );
   const reload = useCallback(() => setAttempt((count) => count + 1), []);
-  useFreshTrays(tray && !busy ? [tray] : [], attempt, reload);
+  useFreshTrays(tray && !busy ? [tray] : [], settled, reload);
   // Asking for a link stops as soon as deletion starts.
   const links = usePhotoLinks(tray && !busy && !unconfirmed ? tray.id : '');
 

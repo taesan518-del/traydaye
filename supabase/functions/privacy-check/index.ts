@@ -24,8 +24,8 @@ const failed = (code: string): Verdict => ({ result: 'error', reasons: [], code 
 
 /**
  * Sends the photo to Gemini, unless its tray or account is being deleted or its time is up.
- * start_send says how long is left, and deletion waits until end_send or that time, so no photo
- * is sent after its deletion was confirmed.
+ * start_send says how long is left, and deletion can't begin until end_send or that time, so no
+ * photo is sent once its deletion has begun.
  */
 async function send(claim: string, photo: string): Promise<Verdict> {
   const asked = performance.now();

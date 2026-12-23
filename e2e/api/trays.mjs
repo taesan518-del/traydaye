@@ -299,6 +299,9 @@ try {
   const other = (await save(c, { photo: base64(plain) })).data.tray_id;
   const otherIsDue = () => sql(`update public.trays set next_check_at = now() where id = '${other}' and status = 'check_failed'; select private.run_privacy_checks()`);
   await until(() => state(other) === 'check_failed -');
+  // A's own retry must not fall due while Gemini is answering: it would pass, and rightly be kept.
+  await until(() => sql(`select count(*) from public.trays where owner_id = '${a.id}' and status = 'checking'`) === '0');
+  sql(`update public.trays set next_check_at = now() + interval '1 hour' where owner_id = '${a.id}' and status = 'check_failed'`);
   const good = await checked({});
   otherIsDue();
   check('a photo that passes is kept, private to its owner', state(good) === 'private -' && (await link(good)) === 1, state(good));
@@ -356,8 +359,9 @@ try {
 
   // Past the cutoff
   sql(`update public.trays set saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where owner_id = '${a.id}'`);
-  check('after 24 hours without a check there is no link', (await fn('photo-urls', a.token, { tray_ids: [retried.data.tray_id] })).data.photos.length === 0);
-  check('the photo is deleted', await swept(() => stored(a.id) === 0));
+  const history = () => sql(`select t.status, c.attempt, c.result, c.started_at from public.trays t join public.privacy_checks c on c.tray_id = t.id where t.owner_id = '${a.id}' order by c.attempt`);
+  check('after 24 hours without a check there is no link', (await fn('photo-urls', a.token, { tray_ids: [retried.data.tray_id] })).data.photos.length === 0, history());
+  check('the photo is deleted', await swept(() => stored(a.id) === 0), history());
   check('and the log entry stays', (await total(a)) === 1);
 
   // Delete the account while a save is under way
