@@ -13,7 +13,7 @@ Each has a working choice in place that is easy to undo.
 6. **The privacy notice covers photos and Gemini only.** It is in Me > Settings, and the camera screen has a one-line version. Joining doesn't show it. The other lines in privacy-rules.md (hosting, PostHog, carrying data over, member search) are still to be added before any real member joins.
 
 ## Photo test with the real Gemini · 24 Dec 2026
-20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository.
+20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after Codex's third review, with the same result for every photo.
 
 | File | Expected | Gemini | Reason | |
 |---|---|---|---|---|
@@ -48,6 +48,19 @@ Each has a working choice in place that is easy to undo.
 - **Deleting** a tray or account waits while one of its photos is on its way to Gemini, 18 seconds at most.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
 - **Sample script:** `node scripts/check-samples.mjs`. **Migration test:** `node e2e/api/migrations.mjs`.
+
+## Check results on the final code · 24 Dec 2026
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | pass |
+| `npm test` | pass, 172 tests |
+| `supabase test db` | pass, 785 tests |
+| `node e2e/api/migrations.mjs` | pass: 5 new migrations on a database with members and trays |
+| `node e2e/api/trays.mjs` | pass, 83 checks with a made-up Gemini. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
+| `maestro test e2e/` | pass, 6 of 6 flows on the first attempt (iPhone 18 Pro simulator, Release build). No failures to record |
+| 20 real photos | pass: 0 of 10 risky missed, 0 of 10 safe blocked |
+
+`e2e/api/smoke.sh` is optional and was not run.
 
 ## Rules touched
 1 (the Gemini key is only in the git-ignored `supabase/functions/.env`), 2 (RLS on `privacy_checks`, no client access), 3 (links), 4 (only a safe check keeps a photo), 5 (strip and resize, unchanged), 6 (camera only), 7 (no text from the model is stored), 8 (new migrations only), 9 (below), 13 (migration test with existing members).
