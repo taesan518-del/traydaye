@@ -2,9 +2,13 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    "allowImportingTsExtensions": true,
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "npm:jpeg-js@0.4.4": [
+        "./node_modules/jpeg-js"
       ]
     },
     "types": [

@@ -7,6 +7,8 @@ import { DELETE_UNCONFIRMED_MESSAGE } from '../messages';
 
 const mockSignOut = jest.fn();
 
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@/lib/supabase', () => ({ supabase: {} }));
 
 jest.mock('../api', () => {
@@ -59,4 +61,10 @@ it('retries and shows nothing extra once the server confirms', async () => {
   await pressDelete();
   expect(mockDeleteAccount).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(DELETE_UNCONFIRMED_MESSAGE)).toBeNull();
+});
+
+it('opens the privacy notice', async () => {
+  await render(<SettingsScreen />);
+  await fireEvent.press(screen.getByTestId('privacy-link'));
+  expect(mockPush).toHaveBeenCalledWith('/me/privacy');
 });

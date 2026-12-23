@@ -2,10 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import NewTrayScreen from '../../../../app/(tabs)/log/new';
 import { saveTray } from '../api';
-import { choosePhoto } from '../photoLibrary';
-import { clearTemporaryPhotos } from '../preparePhoto';
+import { clearTemporaryPhotos, preparePhoto } from '../preparePhoto';
+import { GEMINI_SHORT } from '../../privacy/notice';
 import { today } from '../dates';
-import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED } from '../messages';
+import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED, SETUPS_ONLY } from '../messages';
 
 const mockDismissTo = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo }) }));
@@ -14,7 +14,8 @@ jest.mock('../api', () => ({
   fetchLog: jest.fn().mockResolvedValue({ recent: ['kids'] }),
   saveTray: jest.fn(),
 }));
-jest.mock('../photoLibrary', () => ({ canUsePhotoLibrary: true, choosePhoto: jest.fn().mockResolvedValue('file:///a.jpg') }));
+jest.mock('expo-camera', () => ({ CameraView: () => null, useCameraPermissions: jest.fn() }));
+jest.mock('../standInPhoto', () => ({ standInPhoto: () => 'file:///a.jpg' }));
 jest.mock('../preparePhoto', () => ({ clearTemporaryPhotos: jest.fn(), preparePhoto: jest.fn().mockResolvedValue('cGhvdG8=') }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
 
@@ -23,7 +24,7 @@ const press = (id: string) => fireEvent.press(screen.getByTestId(id));
 
 async function open() {
   await render(<NewTrayScreen />);
-  await press('choose-photo');
+  await press('take-photo');
   await screen.findByTestId('photo-preview');
 }
 
@@ -32,11 +33,11 @@ beforeEach(() => {
   mockDismissTo.mockReset();
 });
 
-it('clears the picker’s files when the picker itself fails', async () => {
-  (choosePhoto as jest.Mock).mockRejectedValueOnce(new Error('no space'));
+it('clears the camera’s files when a photo can’t be used', async () => {
+  (preparePhoto as jest.Mock).mockRejectedValueOnce(new Error('no space'));
   await render(<NewTrayScreen />);
   (clearTemporaryPhotos as jest.Mock).mockClear();
-  await press('choose-photo');
+  await press('take-photo');
   expect(await screen.findByText(PHOTO_FAILED)).toBeTruthy();
   expect(clearTemporaryPhotos).toHaveBeenCalled();
 });
@@ -92,4 +93,39 @@ it('lets the member change a tray that was refused', async () => {
   await press('save-tray');
   expect(save.mock.calls[1][0]).toMatchObject({ category: 'exam' });
   expect(save.mock.calls[1][0].saveKey).not.toBe(save.mock.calls[0][0].saveKey);
+});
+
+it('shows the reminder and says where photos go before one is taken', async () => {
+  await render(<NewTrayScreen />);
+  expect(SETUPS_ONLY).toBe('Set-ups only, before the patient comes in');
+  expect(screen.getByText(SETUPS_ONLY)).toBeTruthy();
+  expect(screen.getByText(GEMINI_SHORT)).toBeTruthy();
+});
+
+it('retakes a photo, and saves only the last one', async () => {
+  save.mockResolvedValue('saved');
+  await open();
+  expect(screen.queryByTestId('take-photo')).toBeNull();
+  await press('retake-photo');
+  expect(screen.queryByTestId('photo-preview')).toBeNull();
+  await press('choose-endo');
+  await press('save-tray');
+  expect(save).not.toHaveBeenCalled();
+
+  (preparePhoto as jest.Mock).mockResolvedValueOnce('c2Vjb25k');
+  await press('take-photo');
+  await screen.findByTestId('photo-preview');
+  await press('save-tray');
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][0]).toMatchObject({ photo: 'c2Vjb25k' });
+});
+
+it('does not allow a retake while a save is unconfirmed', async () => {
+  save.mockRejectedValueOnce(new Error('offline'));
+  await open();
+  await press('choose-endo');
+  await press('save-tray');
+  await screen.findByText(SAVE_UNCONFIRMED);
+  await press('retake-photo');
+  expect(screen.getByTestId('photo-preview')).toBeTruthy();
 });

@@ -27,7 +27,16 @@
       "expo-router",
       "expo-status-bar",
       "expo-secure-store",
-      "@sentry/react-native"
+      "@sentry/react-native",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "TrayDaye uses your camera to photograph your tray set-ups.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
+        }
+      ]
     ],
     "scheme": "traydaye"
   }

@@ -16,13 +16,14 @@ import {
   SETUPS_ONLY,
 } from '@/features/log/messages';
 import { MonthCalendar } from '@/features/log/MonthCalendar';
-import { canUsePhotoLibrary, choosePhoto } from '@/features/log/photoLibrary';
 import { clearTemporaryPhotos, preparePhoto } from '@/features/log/preparePhoto';
 import { newSaveKey } from '@/features/log/saveKey';
+import { TrayCamera } from '@/features/log/TrayCamera';
+import { GEMINI_SHORT } from '@/features/privacy/notice';
 import { Body, Button, ErrorText, Heading, Screen } from '@/lib/ui';
 import { colors, radius, spacing, type } from '@/theme';
 
-/** Choose a photo, pick a category, save. The photo is held in memory until then. */
+/** Take a photo, pick a category, save. The photo is held in memory until then. */
 export default function NewTrayScreen() {
   const router = useRouter();
   const [today] = useState(currentDay);
@@ -56,12 +57,11 @@ export default function NewTrayScreen() {
     };
   }, []);
 
-  async function onChoose() {
+  async function onTake(take: () => Promise<string>) {
     setError(null);
     setBusy('photo');
     try {
-      const uri = await choosePhoto();
-      if (uri) setPhoto(await preparePhoto(uri));
+      setPhoto(await preparePhoto(await take()));
     } catch {
       clearTemporaryPhotos();
       setError(PHOTO_FAILED);
@@ -88,7 +88,7 @@ export default function NewTrayScreen() {
       if (result !== 'busy') {
         // Settled for good, so whatever is sent next is a new tray.
         setSaveKey(newSaveKey());
-        // The member deleted this one, so it must be chosen again on purpose.
+        // The member deleted this one, so it must be photographed again on purpose.
         if (result === 'deleted') setPhoto(null);
       }
       setError(result === 'busy' ? SAVE_BUSY : result === 'deleted' ? SAVE_DELETED : SAVE_REFUSED);
@@ -99,29 +99,34 @@ export default function NewTrayScreen() {
     setBusy(null);
   }
 
-  if (!canUsePhotoLibrary) return <Screen testID="new-tray-screen" underHeader>{null}</Screen>;
-
   return (
     <Screen testID="new-tray-screen" underHeader>
-      <Body>{SETUPS_ONLY}</Body>
+      <Heading>{SETUPS_ONLY}</Heading>
       {photo ? (
-        <Image
-          source={{ uri: `data:image/jpeg;base64,${photo}` }}
-          cachePolicy="none"
-          style={styles.preview}
-          accessibilityLabel="Your chosen photo"
-          accessible
-          testID="photo-preview"
-        />
-      ) : null}
-      <Button
-        title={photo ? 'Choose a different photo' : 'Choose a photo'}
-        kind={photo ? 'secondary' : 'primary'}
-        testID="choose-photo"
-        busy={busy === 'photo'}
-        disabled={locked}
-        onPress={() => void onChoose()}
-      />
+        <>
+          <Image
+            source={{ uri: `data:image/jpeg;base64,${photo}` }}
+            cachePolicy="none"
+            style={styles.preview}
+            accessibilityLabel="Your photo"
+            accessible
+            testID="photo-preview"
+          />
+          <Button
+            title="Retake"
+            kind="secondary"
+            testID="retake-photo"
+            disabled={locked}
+            onPress={() => {
+              setPhoto(null);
+              setError(null);
+            }}
+          />
+        </>
+      ) : (
+        <TrayCamera busy={busy === 'photo'} onTake={(take) => void onTake(take)} />
+      )}
+      <Body>{GEMINI_SHORT}</Body>
 
       <Heading>Category</Heading>
       <View style={styles.categories}>

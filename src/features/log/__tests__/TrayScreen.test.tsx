@@ -4,7 +4,7 @@ import { Alert } from 'react-native';
 
 import TrayScreen from '../../../../app/(tabs)/log/tray/[id]';
 import { deleteTray, fetchTray } from '../api';
-import { DELETE_TRAY_UNCONFIRMED, PHOTO_EXPIRED, PHOTO_EXPIRING } from '../messages';
+import { DELETE_TRAY_UNCONFIRMED, PHOTO_BLOCKED, PHOTO_BLOCKING, PHOTO_EXPIRED, PHOTO_EXPIRING } from '../messages';
 
 const mockDismissTo = jest.fn();
 jest.mock('expo-router', () => ({
@@ -27,6 +27,7 @@ const tray = {
   id: 't1',
   procedure_category: 'endo',
   tray_date: '2026-12-23',
+  status: 'checking',
   check_cutoff_at: '2999-01-01T00:00:00Z',
   photo_purged_at: null,
 };
@@ -66,4 +67,22 @@ it('says the photo was deleted once the server has confirmed it', async () => {
   (fetchTray as jest.Mock).mockResolvedValue({ ...tray, photo_purged_at: '2026-12-24T00:00:00Z' });
   await render(<TrayScreen />);
   expect(await screen.findByText(PHOTO_EXPIRED)).toBeTruthy();
+});
+
+it('keeps showing a photo that passed its check after the 24 hours', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, status: 'private', check_cutoff_at: '2020-01-01T00:00:00Z' });
+  await render(<TrayScreen />);
+  expect(await screen.findByTestId('tray-photo')).toBeTruthy();
+});
+
+it('never shows a photo that failed its check, even with a link', async () => {
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, status: 'blocked' });
+  const view = await render(<TrayScreen />);
+  expect(await screen.findByText(PHOTO_BLOCKING)).toBeTruthy();
+  expect(screen.queryByTestId('tray-photo')).toBeNull();
+  await view.unmount();
+
+  (fetchTray as jest.Mock).mockResolvedValue({ ...tray, status: 'blocked', photo_purged_at: '2026-12-24T00:00:00Z' });
+  await render(<TrayScreen />);
+  expect(await screen.findByText(PHOTO_BLOCKED)).toBeTruthy();
 });

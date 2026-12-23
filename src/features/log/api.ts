@@ -1,3 +1,6 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
 import { supabase } from '@/lib/supabase';
 
 import type { Category } from './categories';
@@ -20,11 +23,13 @@ export type Tray = {
   id: string;
   procedure_category: Category;
   tray_date: Day;
+  /** `private`: passed the privacy check. `blocked`: failed it. Otherwise not checked yet. */
+  status: 'checking' | 'check_failed' | 'private' | 'blocked';
   check_cutoff_at: string;
   photo_purged_at: string | null;
 };
 
-const TRAY_COLUMNS = 'id, procedure_category, tray_date, check_cutoff_at, photo_purged_at';
+const TRAY_COLUMNS = 'id, procedure_category, tray_date, status, check_cutoff_at, photo_purged_at';
 
 export async function fetchLog(month: Day): Promise<LogMonth> {
   const { data, error } = await supabase.rpc('my_log', { p_month: month });
@@ -65,7 +70,14 @@ export type NewTray = {
  */
 export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted'> {
   const { data, error } = await supabase.functions.invoke<{ status?: string }>('save-tray', {
-    body: { save_key: tray.saveKey, category: tray.category, date: tray.date, photo: tray.photo },
+    body: {
+      save_key: tray.saveKey,
+      category: tray.category,
+      date: tray.date,
+      photo: tray.photo,
+      app_version: Constants.expoConfig?.version ?? '',
+      platform: Platform.OS,
+    },
   });
   if (error || !data?.status) throw error ?? new Error('save-tray returned no status');
   if (data.status === 'saved' || data.status === 'busy' || data.status === 'deleted') return data.status;
@@ -78,6 +90,32 @@ export async function deleteTray(id: string): Promise<void> {
     body: { tray_id: id },
   });
   if (error || data?.status !== 'deleted') throw error ?? new Error('deletion not confirmed');
+}
+
+export type Notice = {
+  id: string;
+  procedure_category: Category;
+  tray_date: Day;
+  purge_reason: 'unsafe' | 'check_expired';
+};
+
+/** Trays whose photo was deleted by the privacy rules, and whose owner hasn't been told. */
+export async function fetchNotices(): Promise<Notice[]> {
+  const { data, error } = await supabase
+    .from('trays')
+    .select('id, procedure_category, tray_date, purge_reason')
+    .not('photo_purged_at', 'is', null)
+    .is('owner_notice_seen_at', null)
+    .order('photo_purged_at', { ascending: false })
+    .limit(20)
+    .returns<Notice[]>();
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function markNoticesSeen(ids: string[]): Promise<void> {
+  const { error } = await supabase.rpc('mark_notices_seen', { p_tray_ids: ids });
+  if (error) throw error;
 }
 
 export type PhotoLink = { uri: string; expiresAt: number };

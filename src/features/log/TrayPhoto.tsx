@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { colors, radius, spacing, type } from '@/theme';
 
 import type { PhotoLink, Tray } from './api';
-import { PHOTO_EXPIRED, PHOTO_EXPIRING, PHOTO_UNAVAILABLE } from './messages';
+import { PHOTO_BLOCKED, PHOTO_BLOCKING, PHOTO_EXPIRED, PHOTO_EXPIRING, PHOTO_UNAVAILABLE } from './messages';
 
 /** A tray photo, kept in memory only and never written to the phone. */
 export function PhotoImage({ id, link, label, testID }: { id: string; link: PhotoLink; label?: string; testID?: string }) {
@@ -21,20 +21,24 @@ export function PhotoImage({ id, link, label, testID }: { id: string; link: Phot
   );
 }
 
-export function hasExpired(tray: Tray, now = Date.now()): boolean {
-  return tray.photo_purged_at !== null || Date.parse(tray.check_cutoff_at) <= now;
+/** Whether the photo may no longer be shown. Only one that passed its check outlasts the cutoff. */
+export function isGone(tray: Tray, now = Date.now()): boolean {
+  if (tray.photo_purged_at !== null || tray.status === 'blocked') return true;
+  return tray.status !== 'private' && Date.parse(tray.check_cutoff_at) <= now;
 }
 
 function missingReason(tray: Tray): string {
   // Only the server knows that the photo is really gone.
-  if (tray.photo_purged_at !== null) return PHOTO_EXPIRED;
-  return hasExpired(tray) ? PHOTO_EXPIRING : PHOTO_UNAVAILABLE;
+  const confirmed = tray.photo_purged_at !== null;
+  if (tray.status === 'blocked') return confirmed ? PHOTO_BLOCKED : PHOTO_BLOCKING;
+  if (confirmed) return PHOTO_EXPIRED;
+  return isGone(tray) ? PHOTO_EXPIRING : PHOTO_UNAVAILABLE;
 }
 
 export function TrayPhoto({ tray, link, label }: { tray: Tray; link?: PhotoLink; label: string }) {
   return (
     <View style={styles.frame}>
-      {link && !hasExpired(tray) ? (
+      {link && !isGone(tray) ? (
         <PhotoImage id={tray.id} link={link} label={label} testID="tray-photo" />
       ) : (
         <Text style={styles.placeholder}>{missingReason(tray)}</Text>
