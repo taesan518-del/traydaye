@@ -22,6 +22,13 @@ Question it answers: will new graduates keep logging and sharing tray set-ups wi
 ## Not in the pilot
 Explore, "add me" links, automatic friendships, extra privacy settings, cosmetic shop, profile themes, gallery uploads, long captions, AI instrument identification, advanced stats and recaps, comments, catch-up mode, live hall movement, randomised gestures, automatic achievement engine, full moderation tools, dashboards, in-app purchases.
 
+## From pilot to App Store
+San's decision, 23 Dec 2026. Pilot members keep their accounts, trays, totals and friends when the app is released.
+- The App Store release uses the same bundle ID and the same hosted Supabase project as the pilot.
+- The hosted database is never reset or replaced after pilot launch. Every migration must keep existing member data, and be tested against a database that already has members and trays.
+- A new TestFlight build is uploaded before the current one reaches 90 days.
+- The existing deletion and photo expiry rules stay the same.
+
 ## Open sign-up and friends
 San's decision, 23 Dec 2026.
 
