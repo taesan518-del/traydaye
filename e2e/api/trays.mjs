@@ -1,9 +1,12 @@
 // Live test of saving, viewing and deleting trays against the LOCAL stack: real functions, real
-// Storage, including Storage being down. Makes two members and deletes them at the end.
-// Run from the repo root, on macOS: node e2e/api/trays.mjs
+// Storage, including Storage being down. Gemini is made up. Makes its own members and deletes them.
+// Run from the repo root, on macOS, with the functions started for tests in another terminal:
+//   supabase functions serve --env-file e2e/fake-gemini.env
+//   node e2e/api/trays.mjs
 import { Buffer } from 'node:buffer';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +17,35 @@ const env = Object.fromEntries(
 const URL_ = env.EXPO_PUBLIC_SUPABASE_URL;
 const KEY = env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 if (!/^http:\/\/(127\.0\.0\.1|localhost):/.test(URL_)) throw new Error('Refusing to run: not the local stack');
+
+const functions = 'supabase_edge_runtime_traydaye';
+let fakeUrl = '';
+try {
+  fakeUrl = execFileSync('docker', ['exec', functions, 'printenv', 'GEMINI_TEST_URL'], { encoding: 'utf8' }).trim();
+} catch {
+  // Not set, so photos would go to Google.
+}
+if (!fakeUrl.endsWith(':54399')) throw new Error('Refusing to run: start the functions with --env-file e2e/fake-gemini.env');
+
+// Gemini, made up. `gemini.answer` decides what it says next.
+const clearAnswer = { face: false, screen: false, name: false, xray: false, patient_document: false, can_assess: true };
+const gemini = { answer: 'down', requests: [] };
+const fake = createServer((request, response) => {
+  let text = '';
+  request.on('data', (chunk) => (text += chunk));
+  request.on('end', () => {
+    gemini.requests.push({ path: request.url, key: request.headers['x-goog-api-key'], text });
+    if (gemini.answer === 'hang') return;
+    if (gemini.answer === 'down') {
+      response.writeHead(503).end();
+      return;
+    }
+    const answer = gemini.answer === 'garbage' ? 'Looks safe to me!' : JSON.stringify({ ...clearAnswer, ...gemini.answer });
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: answer }] } }] }));
+  });
+});
+await new Promise((resolve) => fake.listen(54399, resolve));
 
 const { stripJpeg } = await import('../../supabase/functions/_shared/jpeg.ts');
 
@@ -86,7 +118,7 @@ const stored = (id) => Number(sql(`select count(*) from storage.objects where bu
 const files = (id) => Number(docker('exec', 'supabase_storage_traydaye', 'sh', '-c', `find /mnt -path '*tray-photos*${id}*' -type f 2>/dev/null | wc -l`));
 const total = async (who) => (await call('/rest/v1/rpc/my_log', who.token, { p_month: month })).data.total;
 const save = (who, more = {}) =>
-  fn('save-tray', who.token, { save_key: randomUUID(), category: 'exam', date: today, photo: PHOTO, ...more });
+  fn('save-tray', who.token, { save_key: randomUUID(), category: 'exam', date: today, photo: PHOTO, app_version: '1.0.0', platform: 'ios', ...more });
 
 const storage = 'supabase_storage_traydaye';
 const storageUp = () => until(async () => (await fetch(`${URL_}/storage/v1/status`)).status === 200);
@@ -119,6 +151,7 @@ const b = await member('Bo');
 const c = await member('Cy');
 const d = await member('Di');
 const e = await member('Ed');
+const f = await member('Flo');
 // Any member opening the app starts the sweep, so a third member's visits drive it here.
 const swept = (test) => until(async () => (await fn('photo-urls', c.token, { tray_ids: [] })) && test());
 try {
@@ -127,6 +160,10 @@ try {
   check('a photo with metadata is refused', (await save(a, { photo: base64(raw) })).data.status === 'invalid_photo');
   check('so is one that is not a JPEG', (await save(a, { photo: base64(Buffer.from('not a photo')) })).data.status === 'invalid_photo');
   check('and one that is cut short', (await save(a, { photo: base64(clean.subarray(0, 5000)) })).data.status === 'invalid_photo');
+  const scan = Buffer.from(clean).indexOf(Buffer.from([0xff, 0xda]));
+  const hollow = Buffer.concat([clean.subarray(0, scan + 2 + clean[scan + 2] * 256 + clean[scan + 3]), Buffer.from([0xff, 0xd9])]);
+  check('one that looks whole but cannot be displayed is refused', (await save(a, { photo: base64(hollow) })).data.status === 'invalid_photo');
+  check('a build we never shipped is refused', (await save(a, { app_version: '9.9.9' })).data.status === 'invalid_client');
   check('an unknown category is refused', (await save(a, { category: 'x' })).data.status === 'invalid_category');
   check('a day that does not exist is refused', (await save(a, { date: '2026-02-30' })).data.status === 'invalid_date');
   check('a future day is refused', (await save(a, { date: '2099-01-01' })).data.status === 'invalid_date');
@@ -237,6 +274,52 @@ try {
   check('the late upload is refused', late >= 400, late);
   check('and leaves no photo or file', await until(() => stored(e.id) === 0 && files(e.id) === 0));
 
+  // The privacy check
+  const state = (id) => sql(`select status || ' ' || coalesce(purge_reason::text, '-') from public.trays where id = '${id}'`);
+  const link = async (id) => (await fn('photo-urls', f.token, { tray_ids: [id] })).data.photos.length;
+  const age = (id) => sql(`update public.trays set saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where id = '${id}'`);
+  const checked = async (answer) => {
+    gemini.answer = answer;
+    gemini.requests.length = 0;
+    const id = (await save(f)).data.tray_id;
+    await until(() => sql(`select count(*) from public.privacy_checks where tray_id = '${id}' and result is not null`) !== '0');
+    return id;
+  };
+  const good = await checked({});
+  check('a photo that passes is kept, private to its owner', state(good) === 'private -' && (await link(good)) === 1, state(good));
+  check('Gemini was sent that photo once', gemini.requests.length === 1 && gemini.requests[0].text.includes(PHOTO));
+  const sent = gemini.requests.map((r) => r.path + r.text.replace(PHOTO, '')).join();
+  check('and nothing about the member or the tray', ![f.id, good, 'Flo', '@example.test'].some((part) => sent.includes(part)));
+  check('one log event was queued', sql(`select count(*) from public.analytics_delivery where event = 'log' and tray_id = '${good}'`) === '1');
+
+  const bad = await checked({ face: true, name: true });
+  check('a photo that fails is deleted at once', await until(() => state(bad) === 'blocked unsafe' && stored(f.id) === 1 && files(f.id) === 1), state(bad));
+  check('it has no link', (await link(bad)) === 0);
+  check('its log entry stays', (await total(f)) === 2);
+
+  const unchecked = [];
+  for (const answer of ['down', 'garbage']) {
+    const id = await checked(answer);
+    check(`when Gemini is ${answer}, the photo stays private and unchecked`, state(id) === 'check_failed -' && (await link(id)) === 1, state(id));
+    unchecked.push(id);
+  }
+  gemini.answer = 'hang';
+  const hanging = (await save(f)).data.tray_id;
+  await sleep(14_000);
+  check('so does one that Gemini never answers about', state(hanging) === 'check_failed -', state(hanging));
+  unchecked.push(hanging);
+  gemini.answer = {};
+  sql(`update public.trays set next_check_at = now() where id = '${unchecked[0]}'; select private.run_privacy_checks()`);
+  check('a retry can pass it', await until(() => state(unchecked[0]) === 'private -'), state(unchecked[0]));
+  [good, ...unchecked].forEach(age);
+  check('after 24 hours the unchecked photos go and the checked ones stay', await swept(() => stored(f.id) === 2 && files(f.id) === 2), stored(f.id));
+  check('with the reason recorded', await swept(() => unchecked.slice(1).every((id) => state(id) === 'check_failed check_expired')));
+  check('and every log entry kept', (await total(f)) === 5 && (await link(good)) === 1);
+  check('nobody can start a check', (await call('/functions/v1/privacy-check', f.token, { claim: randomUUID() })).status === 401);
+  const seen = await call('/rest/v1/rpc/mark_notices_seen', f.token, { p_tray_ids: [bad] });
+  check('the owner can dismiss a notice', seen.status < 300 && sql(`select owner_notice_seen_at is not null from public.trays where id = '${bad}'`) === 't', seen);
+  gemini.answer = 'down';
+
   // Past the cutoff
   sql(`update public.trays set saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where owner_id = '${a.id}'`);
   check('after 24 hours without a check there is no link', (await fn('photo-urls', a.token, { tray_ids: [retried.data.tray_id] })).data.photos.length === 0);
@@ -254,7 +337,10 @@ try {
 } finally {
   check('an interrupted account deletion finishes on retry', (await fn('delete-account', b.token, {})).data.status === 'deleted');
   await fn('delete-account', c.token, {});
-  sql(`delete from auth.users where id in ('${a.id}', '${b.id}', '${c.id}', '${d.id}', '${e.id}')`);
+  await fn('delete-account', f.token, {});
+  sql(`delete from auth.users where id in ('${a.id}', '${b.id}', '${c.id}', '${d.id}', '${e.id}', '${f.id}')`);
+  fake.closeAllConnections();
+  fake.close();
 }
 console.log(failures ? `${failures} failed` : 'all passed');
 process.exit(failures ? 1 : 0);

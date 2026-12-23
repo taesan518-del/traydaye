@@ -1,0 +1,77 @@
+// Applies this branch's migrations to a database that already has members and trays, and checks
+// that nothing of theirs is lost (AGENTS.md rule 13). Uses a scratch database inside the LOCAL
+// Postgres container and removes it afterwards; the local app data isn't touched.
+// Run from the repo root: node e2e/api/migrations.mjs
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+
+const FIRST_NEW = '20261224000100';
+const DB = 'migration_test';
+const inDb = (args, input) =>
+  execFileSync('docker', ['exec', '-i', 'supabase_db_traydaye', ...args], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 1e8 });
+const admin = (query) => inDb(['psql', '-U', 'postgres', '-qAtc', query]);
+const run = (script, strict = true) => inDb(['psql', '-U', 'postgres', '-d', DB, '-qAt', '-v', `ON_ERROR_STOP=${strict ? 1 : 0}`, '-1'].filter((arg) => strict || arg !== '-1'), script).trim();
+
+let failures = 0;
+function check(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} - ${name}${ok ? '' : `: ${JSON.stringify(actual)} instead of ${JSON.stringify(expected)}`}`);
+  if (!ok) failures += 1;
+}
+
+const files = readdirSync('supabase/migrations').filter((file) => file.endsWith('.sql')).sort();
+// pg_cron works in one database only, so here a stand-in just remembers what was scheduled.
+const migrate = (file) => run(readFileSync(`supabase/migrations/${file}`, 'utf8').replace(/create extension if not exists pg_cron;/g, ''));
+
+admin(`drop database if exists ${DB}`);
+admin(`create database ${DB}`);
+try {
+  run(`create schema extensions; create extension pgcrypto schema extensions; create extension "uuid-ossp" schema extensions;
+    create schema cron; create table cron.job (jobname text primary key, schedule text, command text);
+    create function cron.schedule(text, text, text) returns void language sql as
+      'insert into cron.job values ($1, $2, $3) on conflict (jobname) do update set schedule = $2, command = $3';`);
+  // Supabase's own Auth and Storage tables, without our trigger on them, which a migration adds.
+  run(inDb(['pg_dump', '-U', 'postgres', '--schema-only', '-n', 'auth', '-n', 'storage', 'postgres']), false);
+  run('drop trigger if exists guard_tray_photo on storage.objects');
+
+  files.filter((file) => file < FIRST_NEW).forEach(migrate);
+  const A = '00000000-0000-0000-0000-0000000000a1';
+  const B = '00000000-0000-0000-0000-0000000000b2';
+  const tray = (n) => `10000000-0000-0000-0000-00000000000${n}`;
+  run(`insert into auth.users (id, email, email_confirmed_at, aud, role) values
+      ('${A}', 'a@example.test', now(), 'authenticated', 'authenticated'), ('${B}', 'b@example.test', now(), 'authenticated', 'authenticated');
+    insert into public.profiles (id, display_name, friend_code) values ('${A}', 'Alex', 'AAAA2222'), ('${B}', 'Bea', 'BBBB3333');
+    insert into public.analytics_delivery (actor_id, event, app_version, platform) values ('${A}', 'sign_up', '1.0.0', 'ios'), ('${B}', 'sign_up', '1.0.0', 'ios');
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select ('10000000-0000-0000-0000-00000000000' || n)::uuid, case when n < 5 then '${A}'::uuid else '${B}' end, gen_random_uuid(), 'endo', ('2026-12-0' || n)::date from generate_series(1, 5) n;
+    insert into storage.objects (bucket_id, name) select 'tray-photos', owner_id || '/' || id || '.jpg' from public.trays where id <> '${tray(3)}';
+    -- 1 fresh, 2 past its day but not yet purged, 3 already purged, 4 uploading, 5 another member's
+    update public.trays set status = 'checking', saved_at = now() - interval '2 hours', check_cutoff_at = now() + interval '22 hours' where id in ('${tray(1)}', '${tray(5)}');
+    update public.trays set status = 'checking', saved_at = now() - interval '25 hours', check_cutoff_at = now() - interval '1 hour' where id = '${tray(2)}';
+    update public.trays set status = 'check_failed', saved_at = now() - interval '3 days', check_cutoff_at = now() - interval '2 days', photo_purged_at = now(), purge_reason = 'check_expired' where id = '${tray(3)}';`);
+  const snapshot = () => run(`select md5(string_agg(r, '|' order by r)) from (
+      select concat_ws(',', id, owner_id, save_key, procedure_category, tray_date, created_at, saved_at, check_cutoff_at, photo_purged_at) r from public.trays
+      union all select concat_ws(',', id, display_name, friend_code, outfit) from public.profiles
+      union all select concat_ws(',', event_id, actor_id, event, occurred_at) from public.analytics_delivery
+      union all select concat_ws(',', id, name) from storage.objects) x`);
+  const before = snapshot();
+
+  const added = files.filter((file) => file >= FIRST_NEW);
+  added.forEach(migrate);
+  check(`${added.length} new migrations keep every member, tray, photo and event as it was`, snapshot(), before);
+  check('statuses after the upgrade', run('select string_agg(status::text, \' \' order by id) from public.trays'), 'check_failed checking check_failed uploading check_failed');
+  check('photos inside their 24 hours are due a check, and no others', run('select string_agg(right(id::text, 1), \' \' order by id) from public.trays where next_check_at is not null'), '1 5');
+  check('those photos can still be seen by their owner', run(`select count(*) from public.viewable_photos('${A}', array['${tray(1)}', '${tray(2)}', '${tray(3)}', '${tray(4)}']::uuid[])`), '1');
+  check('only the photo past its day is purged', run('select public.photos_to_purge(100)'), `${A}/${tray(2)}.jpg`);
+  check('an earlier deletion still gets its one notice', run('select count(*) from public.trays where photo_purged_at is not null and owner_notice_seen_at is null'), '1');
+  check('totals count the same trays', run(`set role authenticated; set request.jwt.claims to '{"sub":"${A}","role":"authenticated"}'; select public.my_log('2026-12-01') ->> 'total'`), '3');
+  check('both jobs are scheduled', run('select count(*) from cron.job where jobname in (\'run-privacy-checks\', \'sweep-photos\')'), '2');
+  check('the first run starts both checks', run('select private.run_privacy_checks()'), '2');
+  run(`select public.claim_check(claim), public.finish_check(claim, 'safe', '{}', 'test', 1) from public.privacy_checks where tray_id = '${tray(1)}'`);
+  check('and an old photo can pass and be kept', run(`select status from public.trays where id = '${tray(1)}'`), 'private');
+  check('the upload under way can still finish', run(`select public.finish_tray('${A}', '${tray(4)}', '1.0.0', 'ios')`), 't');
+  check('deleting an account still takes its trays', run(`delete from auth.users where id = '${B}'; select count(*) from public.trays where owner_id = '${B}'`), '0');
+} finally {
+  admin(`drop database if exists ${DB} with (force)`);
+}
+console.log(failures ? `${failures} failed` : 'all passed');
+process.exit(failures ? 1 : 0);

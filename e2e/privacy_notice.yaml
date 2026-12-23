@@ -1,0 +1,16 @@
+# The privacy notice says that photos are sent to Google's Gemini.
+appId: com.traydaye.app
+name: A member reads the privacy notice
+---
+- runFlow: subflows/sign_up.yaml
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: settings-link
+- tapOn:
+    id: privacy-link
+- extendedWaitUntil:
+    visible:
+      id: privacy-screen
+    timeout: 10000
+- assertVisible: Checked by Google’s Gemini
