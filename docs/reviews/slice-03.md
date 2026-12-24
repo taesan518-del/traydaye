@@ -24,7 +24,7 @@ None of these stopped the work. I picked the safest option for each.
 | Check | Result |
 |---|---|
 | `npm run typecheck`, `npm run lint` | Pass |
-| `npm test` | Pass (280 tests) |
+| `npm test` | Pass (279 tests) |
 | `supabase test db` | Pass (692 tests) |
 | `node e2e/api/join.mjs` | All passed, in about 5 seconds |
 | `node e2e/api/trays.mjs` | All 102 passed, before the small fixes, which don't touch photos |
