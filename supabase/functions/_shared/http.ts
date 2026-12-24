@@ -1,5 +1,7 @@
 import { createClient, type SupabaseClient, type User } from 'npm:@supabase/supabase-js@2';
 
+import { refusedToken } from './auth.ts';
+
 // Shared helpers for TrayDaye Edge Functions.
 // Never log request bodies, headers, emails, codes or tokens (docs/privacy-rules.md).
 
@@ -29,13 +31,18 @@ export function bearerToken(req: Request): string | null {
   return token || null;
 }
 
-/** The caller, from their verified access token. Self is always taken from here, never from the body. */
+/**
+ * The caller, from their verified access token. Self is always taken from here, never from the body.
+ * Null when Auth refuses the token. Throws, which the app sees as a failure to retry, when Auth
+ * couldn't be asked: nobody should be told to sign in again because Auth was down for a moment.
+ */
 export async function callerFrom(req: Request): Promise<User | null> {
   const token = bearerToken(req);
   if (!token) return null;
   const { data, error } = await admin.auth.getUser(token);
-  if (error || !data.user) return null;
-  return data.user;
+  if (!error) return data.user;
+  if (refusedToken(error.status)) return null;
+  throw error;
 }
 
 /** Reads a small JSON object body, or returns null. */
