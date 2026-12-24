@@ -1233,3 +1233,197 @@ Verdict: must fix 3
 3. **Deleting a retaken entry by its old ID · fixed.** `private.replaced_trays` remembers which tray replaced which, and nothing else. `begin_tray_deletion` finds the newest version under its lock, looking again if a retake got in first. `delete-tray` answers `deleted` only when no version of the entry has a row or a photo left (`entry_leftovers`). Tests: `24_retake` (after the old row is gone, after several retakes, with an earlier photo still stored, and by another member), `18_tray_races` (both orders), and `trays.mjs` through the real function.
 4. **JPEG tables · fixed.** Unknown kinds of table are refused. Codex's example is a test. As a one-off check, every possible change to every single byte of a small photo was tried on both the scanner and the full decoder. They disagreed only on the nine bytes that start a section, which the scanner now checks too.
 5. **A retake that lost · fixed.** `save-tray` now answers `not_retakeable` at once, so the app says so instead of offering Save again. Test: two retakes at once in `trays.mjs`.
+
+## Codex review 6 · 24 Dec 2026 · full reply, word for word
+The last review San approved for this slice.
+
+<!-- codex-6 start -->
+# TrayDaye slice 02b — Independent review 6
+
+**Three must-fix findings remain.** The previous five examples are addressed, but I found further gaps in Gemini validation, deletion during a Retake upload, and local photo retention following an unconfirmed save.
+
+I reviewed HEAD `5c268b9` against `main` and `00efcc2`, using the latter to isolate this slice because local `main` is behind. I also compared the changes since review 5 at `0923e10`.
+
+I changed no files, opened neither private environment file and started no builds, containers or test suites. I ran isolated, in-memory checks using the actual TypeScript implementations and synthetic inputs.
+
+## Must fix
+
+### 1. Contradictory numeric safety ratings can still pass Gemini validation
+
+**File** — `supabase/functions/_shared/gemini.ts:94–114`  
+**Confidence** — High in the implementation, uncertain about occurrence in production  
+**Reproduced** — Yes, through `checkPhoto` with synthetic HTTP responses.
+
+All three malformed ratings from review 5 now correctly return an error.
+
+However, `probabilityScore` and `severityScore` accept any finite number. I supplied an otherwise valid all-clear answer with a `HARM_CATEGORY_HARASSMENT` rating and `probability: "NEGLIGIBLE"`.
+
+| Additional rating field | Candidate result | Prompt result |
+|---|---|---|
+| `probabilityScore: 1` | `safe` | `safe` |
+| `probabilityScore: -2` | `safe` | `safe` |
+| `severityScore: 42` | `safe` | `safe` |
+
+The first contradicts the negligible probability. The second is an impossible probability. The third is accepted without any corresponding severity classification.
+
+These responses can reach `finish_check` as safe, permanently retaining the photograph.
+
+I have no evidence that Google's normal service produces these combinations. The problem is that malformed or contradictory decision-bearing information still passes the validation required by `docs/privacy-rules.md`.
+
+**Suggested change** — Validate the permitted score ranges and consistency with their classifications. Reject score combinations whose meaning cannot be established. Add regression tests through `checkPhoto` for both candidate and prompt ratings, retaining coverage for legitimate low ratings.
+
+### 2. Deletion can report success while a Retake photograph is still stored or uploading
+
+**Files**
+
+- `supabase/migrations/20261224000800_retake.sql:66–90`
+- `supabase/migrations/20261224000900_review_retake.sql:38–100`
+- `supabase/functions/delete-tray/index.ts:25–36`
+- `supabase/migrations/20261223000400_refuse_late_photos.sql:19–23`
+- `supabase/tests/24_retake.test.sql:133–140`
+
+**Confidence** — High  
+**Reproduced** — No. Confirmed by tracing the database and Storage operations.
+
+The replacement mapping fixes deletion by an old ID **after a Retake has been saved**. It does not cover a Retake that is still uploading.
+
+Consider this ordering.
+
+1. Entry `A` has had its original photograph deleted.
+2. Device 1 reserves replacement `B`, with `retake_of = A`.
+3. The new photograph is stored at `B`'s path. The worker pauses before `finish_tray`.
+4. Device 2 deletes entry `A`.
+5. `begin_tray_deletion` marks `A` as deleting.
+6. `entry_leftovers` considers `A` and completed replacements only. There is no mapping for `B` yet.
+7. The function settles `A` and returns `deleted`, although `B`'s photograph remains in Storage.
+
+The same issue applies if the upload completes after deletion is confirmed. The Storage trigger still accepts it because `B` remains `uploading`.
+
+When the worker resumes, `finish_tray` correctly refuses the replacement. Normally the subsequent abandonment removes its photograph. If the worker disappears, cleanup depends on reservation expiry and the sweep.
+
+I found no way for this ordering to revive the entry or publish the photograph. The defect is **confirming deletion while an associated photograph remains or can still arrive**.
+
+The existing `24_retake` test manually abandons the losing reservation. It does not establish that deletion itself closes the upload or waits for removal.
+
+**Suggested change** — Make entry deletion close outstanding Retake reservations for every version of the entry, using consistent locking with reservation and completion. Include their paths in deletion reconciliation until absence is confirmed. Prevent new reservations from slipping in during deletion.
+
+Add concurrency tests covering an already-stored replacement, an unfinished upload, a disappearing worker and deletion by an earlier ID during a subsequent Retake.
+
+### 3. An unconfirmed save can leave an unchecked photograph visible beyond 24 hours
+
+**File** — `app/(tabs)/log/new.tsx:47–51, 89–122`  
+**Confidence** — High  
+**Reproduced** — Yes, in an isolated rendering of the actual screen implementation with mocked hooks, a lost save response and a simulated 25-hour clock advance. Device behaviour was not independently tested.
+
+A concrete scenario:
+
+1. A member saves a Retake.
+2. The server commits the replacement, but the response is lost.
+3. Gemini has no key, fails or times out throughout the retry period.
+4. The screen enters its unconfirmed state, retaining the base64 photograph in component state.
+5. The member leaves that screen mounted and returns more than 24 hours later.
+
+The server can have removed the photograph correctly. The screen still renders its original local copy and offers Save again.
+
+My isolated reproduction continued to return both the preview's base64 data URI and the Save again button after 25 hours.
+
+The same issue applies if Gemini identified patient information and removed the photograph shortly after the original save.
+
+`cachePolicy="none"` prevents image caching but does not clear the base64 string held by React. The signed-URL expiry mechanism does not apply to this preview.
+
+**Suggested change** — Give uncertain saves a bounded local lifetime and reconcile them through the existing save key without requiring indefinite retention of the photograph. Clear the preview when the server confirms completion, deletion or rejection, and enforce an absolute expiry on foregrounding and while mounted. After expiry, resolve the existing save before allowing a new capture to create another entry.
+
+Add a lost-response regression covering an unsafe outcome, an unchecked outcome and a subsequent return after the cutoff.
+
+## Can wait
+
+### 4. The old-ID deletion mapping does not cover Retakes completed before migration 00900
+
+**File** — `supabase/migrations/20261224000900_review_retake.sql:6–35`  
+**Confidence** — High in the migration behaviour  
+**Reproduced** — No. Static review.
+
+The migration creates an empty `private.replaced_trays` table and installs a trigger for future replacements.
+
+If a Retake completed under migration `00800`, its original ID is not automatically connected to the replacement when `00900` runs. A stale deletion using that original ID can still report success without removing the replacement.
+
+The populated migration test performs its Retakes after all migrations have been applied, so it does not cover this transition.
+
+Given the explicit rule that no real member joins before open sign-up, this can wait provided no real member data exists from the intermediate implementation.
+
+**Suggested change** — Document that limitation and verify whether any existing hosted test entries require reconciliation. Include a fixture between migrations `00800` and `00900` to establish the upgrade behaviour. Avoid inferring replacement relationships from dates or categories alone.
+
+## Review 5 findings rechecked
+
+| Finding | Review 6 assessment |
+|---|---|
+| 1. Nested Gemini safety ratings | All three previous examples fixed and independently reproduced as errors. Numeric validation remains incomplete in finding 1. |
+| 2. Worker paused before sending | Previous suspension scenario fixed. Remaining risk reasonable for this pilot. |
+| 3. Deletion using an earlier tray ID | Fixed for completed replacements recorded by the new trigger, including successive replacements. Outstanding uploads remain a separate gap in finding 2. |
+| 4. Invalid JPEG quantization precision | Fixed. Independently reproduced rejection of the precision-two example. |
+| 5. Losing Retake offers an impossible retry | Fixed for ordinary successful cleanup. `not_retakeable` is mapped to `RETAKE_GONE`. |
+
+### Judgment on the remaining dispatch risk
+
+**I would accept the remaining suspension risk for a 100-person pilot.**
+
+The revised implementation prepares the request before authorization, counts elapsed time from before the database request, uses both clocks, creates the abort timer and checks the remaining time immediately before dispatch. The database now provides five additional seconds of protection.
+
+I reproduced the previous 600-millisecond authorization followed by a simulated 1,800-millisecond pause. The revised implementation returned `not_sent` and made zero HTTP requests.
+
+There remains a narrow interval between the final clock check and the actual network operation. An abort timer becoming due during suspension does not itself guarantee that the runtime processes the abort before dispatch.
+
+The additional database margin, bounded request lifetime, deletion coordination and rejection of late results make this a reasonable documented residual risk at the proposed scale. I would keep the qualification in the privacy documentation and avoid promising an absolute guarantee.
+
+## Retake assessment
+
+| Requirement or race | Assessment |
+|---|---|
+| Original date, time and category | Preserved from the original entry. |
+| Tray counted once | Both status changes occur in one transaction. |
+| Cancel before saving | Original entry and notice remain unchanged. |
+| Fresh privacy check | New ID, object path, claim and attempt history. |
+| Inherited safe result | No path found. |
+| Independent 24-hour cutoff | Calculated from replacement save time. |
+| Retry timing | Calculated from the replacement cutoff, independently of the original `saved_at`. |
+| Late original verdict | Cannot update the replacement. |
+| Original log event | Reassigned transactionally, retaining its event ID, log ID and occurrence time. |
+| Lost server response | Repeating the same save key resolves the committed replacement. Local preview retention remains a problem. |
+| Replay of an earlier save | `deleted_saves` prevents recreation. |
+| Another member's entry | Owner checks present at reservation, completion and deletion. |
+| Two competing Retakes | Original-row locking allows one winner. |
+| Deletion wins before completion | Replacement cannot become a saved entry. Outstanding photo cleanup has finding 2. |
+| Retake wins before deletion | New mapping resolves the latest completed version. |
+| Multiple successive Retakes | Mapping redirects earlier IDs to the latest version. |
+| Sweep versus a passing check | Existing `checking` protection and expiry locking remain sound by inspection. |
+| Passed replacement past its cutoff | Kept. |
+
+The database design for the replacement itself is sound by inspection. I found no additional way to inherit a verdict, duplicate the log event, change another member's entry or recreate an entry whose deletion has committed.
+
+## Whole-slice assessment
+
+- **Privacy lifecycle.** Missing keys, transport failures and timeouts remain unchecked. The original nine-attempt schedule and fixed cutoff remain in place.
+- **Retention.** Passed photographs survive their cutoff. Server access to unchecked photographs ends independently of the sweep. Physical removal depends on the scheduled sweep and successful Storage operations.
+- **Storage.** Private bucket access, server-generated paths and short-lived signed URLs remain in place.
+- **Camera.** Camera-only capture, square preparation, metadata stripping and temporary-file cleanup are present. Release-bundle behaviour remains unverified.
+- **Analytics.** Logging and initial check creation occur transactionally. Retakes preserve the existing event. Earlier pre-02b entries without an event remain consistent with the documented migration decision.
+- **Scope.** I found no new sharing path, gallery picker, open sign-up implementation or member search in this slice.
+- **Migration safety.** I found no destructive production migration across `00100`–`00900`. Finding 4 concerns historical replacement identity.
+
+I have not repeated review 3's accepted findings 4 and 5.
+
+## Existing tests
+
+**I found no existing test weakened for retained behaviour.**
+
+The obsolete picker tests were removed with the picker implementation. Camera tests replace that coverage. The deletion integration assertion now exercises an earlier replacement ID and additionally checks physical files. The timeout test still verifies an actual abort using the revised authorization interface.
+
+The most important missing regressions are malformed numeric safety ratings, deletion with an outstanding Retake upload, and local preview expiry after an uncertain save.
+
+I did not independently execute Jest, pgTAP, Maestro, the populated migration suite, live integration tests or release-build verification under the read-only restrictions.
+
+Verdict: must fix 3
+<!-- codex-6 end -->
+
+### Status after review 6 (Claude Code)
+**Codex's verdict is "must fix 3". Nothing has been changed since.** San's instruction was to stop if this review still found a must-fix, so the fixes, the iPhone install and slice 03 wait for San's decision.
