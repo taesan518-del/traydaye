@@ -17,7 +17,7 @@ San answered on 24 Dec 2026, after testing on an iPhone.
    - Tapping Retake no longer dismisses the notice. It goes when the new photo is saved, or when the member taps OK.
 
 ## Photo test with the real Gemini · 24 Dec 2026
-20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after the Retake change, with no risky photo missed and no safe photo blocked.
+20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after the fixes to review 5, with no risky photo missed and no safe photo blocked.
 
 | File | Expected | Gemini | Reason | |
 |---|---|---|---|---|
@@ -47,9 +47,9 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 ## What changed
 - **Camera** (`TrayCamera.tsx`): the reminder, a square preview, Take photo, Retake, and a screen that explains a refusal and opens Settings. The library picker and its package are gone. Simulator test builds use a made-up picture. `metro.config.js` stops any build for a phone or TestFlight that asks for it.
 - **Privacy check:** the Edge Function `privacy-check`, with the prompt and the reading of Gemini's reply in `_shared/gemini.ts`. The model is `gemini-3.5-flash-lite`, confirmed as the stable name in [Google's docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). Change it in one line, or set `GEMINI_MODEL`. It uses `generateContent`, because Google's newer Interactions API stores each request for up to 55 days by default.
-- **Database** (`20261224000100` to `20261224000800`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
+- **Database** (`20261224000100` to `20261224000900`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
 - **save-tray** reads the photo to its last pixel, so a damaged one is refused. A small reader of our own (`_shared/jpegScan.ts`) does this for ordinary JPEGs, because fully decoding one could pass the Edge Function's 2 second processor limit. jpeg-js handles any other kind. The test compares the two on damaged photos.
-- **Deleting** a tray or account begins only when none of its photos can be on their way to Gemini, 16 seconds at most.
+- **Deleting** a tray or account begins only when none of its photos can be on their way to Gemini, 20 seconds at most. The time left is read again as the photo is sent.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
 - **Sample script:** `node scripts/check-samples.mjs`. **Migration test:** `node e2e/api/migrations.mjs`.
 
@@ -63,11 +63,11 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 | Check | Result |
 |---|---|
 | `npm run typecheck`, `npm run lint` | pass |
-| `npm test` | pass, 190 tests |
-| `supabase test db` | pass, 866 tests |
-| `node e2e/api/migrations.mjs` | pass: 8 new migrations on a database with members and trays |
-| `node e2e/api/trays.mjs` | pass, 96 checks with a made-up Gemini. The functions' log has one warning about processor time (the soft limit), and no request was cut off. One run before the last changes failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
-| `maestro test e2e/` | pass, 7 of 7 flows on the first attempt, including the new `retake_a_tray.yaml` (iPhone 18 Pro simulator, Release build). No failures to record |
+| `npm test` | pass, 219 tests |
+| `supabase test db` | pass, 894 tests |
+| `node e2e/api/migrations.mjs` | pass: 9 new migrations on a database with members and trays |
+| `node e2e/api/trays.mjs` | pass, 99 checks with a made-up Gemini, with no warnings about processor time. One run before the Retake change failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
+| `maestro test e2e/` | pass, 7 of 7 flows on the second attempt, including the new `retake_a_tray.yaml` (iPhone 18 Pro simulator, Release build). Failure 1: the Mac was overloaded and Maestro's driver did not start in time, so no flow ran |
 | 20 real photos | pass: 0 of 10 risky missed, 0 of 10 safe blocked |
 
 `e2e/api/smoke.sh` is optional and was not run.
@@ -1013,3 +1013,223 @@ Verdict: must fix 2
 4. **Slow connections · fixed.** The next refresh waits for the last one to finish. Test: `TrayScreen.test.tsx`.
 5. **A calendar photo with no link · fixed.** The calendar uses the same two-minute margin as the links. Test: `17_my_log`.
 6. **The migration test · fixed.** A separate blocked tray stays as it is until the end, and its reason, history and removal are checked.
+
+## Codex review 5 · 24 Dec 2026 · full reply, word for word
+San approved this review, and one more if it found a must-fix.
+
+<!-- codex-5 start -->
+# TrayDaye slice 02b — Independent review 5
+
+**Three must-fix findings remain.** One concerns Gemini response validation, one concerns dispatch after deletion, and one concerns deleting an entry that has been retaken on another device.
+
+I reviewed HEAD `0923e10` against `main`, `00efcc2` and review 4’s `8b22cc6`. Local `main` is behind, so I used `00efcc2` to isolate this slice.
+
+I ran isolated, in-memory checks with the actual TypeScript implementations and synthetic inputs. I changed no files, opened neither private environment file, and started no builds, containers or test suites.
+
+## Must fix
+
+### 1. Gemini can still pass a malformed or contradictory response
+
+**File** — `supabase/functions/_shared/gemini.ts:92–95, 107–117`  
+**Confidence** — High  
+**Reproduced** — Yes, through `checkPhoto` with synthetic HTTP responses.
+
+All three examples from review 4 now correctly return an error. However, the new field allowlist stops at the individual safety-rating objects.
+
+I supplied an otherwise valid all-clear answer with each of these additions.
+
+| Additional response content | Actual result |
+|---|---|
+| Candidate `safetyRatings: [{ blockReason: "SAFETY" }]` | `safe` |
+| Prompt `safetyRatings: [{ blocked: false, blockReasonMessage: "Prompt blocked" }]` | `safe` |
+| Candidate `safetyRatings: [{}]` | `safe` |
+
+`isBlocked` accepts any object whose `blocked` property is absent or explicitly false. It does not validate the remaining fields or require a readable rating.
+
+The first two examples contain an explicit indication of blocking. The third is an empty, unreadable rating. All three can reach `finish_check` as `safe`, permanently retaining the photograph.
+
+I have no evidence that Google's normal service produces these combinations. They demonstrate that the malformed-response requirement in `docs/privacy-rules.md:78` remains incompletely enforced.
+
+**Suggested change** — Validate individual rating objects against their expected structure, including permitted fields and value types. Reject unfamiliar decision-bearing fields, empty ratings and contradictory information. Preserve support for legitimate ratings where Google omits a false `blocked` value. Add raw-response regression tests through `checkPhoto`.
+
+### 2. A suspended worker can still dispatch a photograph after deletion begins
+
+**Files**
+
+- `supabase/functions/privacy-check/index.ts:30–45`
+- `supabase/functions/_shared/gemini.ts:153–162`
+- `supabase/migrations/20261224000700_review_dispatch.sql:60–65, 79–83, 108–114`
+
+**Confidence** — High in the execution path, lower in its frequency  
+**Reproduced** — Yes, with the actual `send` and `checkPhoto` implementations, a simulated clock and mocked database and network operations. The database interleaving was reviewed statically.
+
+Migration `00700` fixes the ordinary race from review 4. Deletion now waits while the database considers the photograph in transit.
+
+A remaining gap exists between calculating the time left and actually starting the HTTP request.
+
+1. `start_send` returns 600 milliseconds remaining. The database protects the photograph for 1,600 milliseconds.
+2. `send` calculates `timeoutMs = 600` and passes its minimum-time check.
+3. The worker is suspended for 1,800 milliseconds before starting the request.
+4. The database hold expires. Tray or account deletion can begin.
+5. The worker resumes and starts a new HTTP request using the previously calculated timeout.
+
+My simulated execution produced:
+
+```text
+dispatch: 1800
+holdUntil: 1600
+aborted: false
+```
+
+`AbortSignal.timeout` starts its countdown when it is created. It does not account for the time spent suspended since the database authorization.
+
+The eventual verdict will be rejected, but the photograph has already been dispatched.
+
+**Suggested change** — Prepare the complete request before obtaining dispatch authorization. Carry an absolute deadline through to the dispatch code and recheck it immediately before `fetch`. Add a suspension regression test. If the requirement is an absolute guarantee against dispatch after deletion begins, the sending and deletion protocol also needs coordination that cannot expire independently while a worker can still resume and send.
+
+### 3. Deleting a retaken entry can report success while keeping its new photograph and log entry
+
+**Files**
+
+- `supabase/migrations/20261224000800_retake.sql:139–155`
+- `supabase/migrations/20261224000700_review_dispatch.sql:79–91`
+- `supabase/functions/delete-tray/index.ts:21–32`
+- `app/(tabs)/log/tray/[id].tsx:53–69`
+
+**Confidence** — High  
+**Reproduced** — No. Confirmed by tracing the transaction ordering and deletion responses.
+
+Consider one member using two devices.
+
+1. Both devices have the same entry open, with its original ID `A`.
+2. Device 1 saves a Retake. `finish_tray` creates the replacement `B`, moves the log event to it and marks `A` as deleting.
+3. Device 2 confirms deletion using `A`.
+4. If `A` has already been settled, `begin_tray_deletion` returns null and the Edge Function immediately answers `deleted`.
+5. If `A` still exists, the function deletes and verifies only `A`, then answers `deleted`.
+
+In both cases, `B` remains in the log and its photograph can pass its privacy check and be retained indefinitely.
+
+The member explicitly confirmed deletion of the photo **and the log entry**. The app confirms success even though the same entry survives.
+
+The reverse ordering is handled correctly. `24_retake` proves that deletion beginning first prevents a later retake. `18_tray_races` covers two concurrent retakes. Neither covers a deletion targeting the original ID after the replacement wins.
+
+**Suggested change** — Give the logical log entry a stable, owner-scoped identity independent of its photograph versions. Alternatively, retain an owner-scoped replacement mapping that allows deletion to resolve the current version under lock, including after settlement. A stale deletion must either delete the current entry or explicitly report that it changed and require reconfirmation.
+
+Add database concurrency and Edge Function tests for both orderings, including settlement before the stale deletion arrives and multiple successive retakes.
+
+## Can wait
+
+### 4. The JPEG scanner still accepts a damaged photograph rejected by the full decoder
+
+**Files**
+
+- `supabase/functions/_shared/jpegScan.ts:45–50`
+- `supabase/functions/_shared/drawable.ts:11–14`
+
+**Confidence** — High  
+**Reproduced** — Yes, using generated 1080 × 1080 JPEGs and the actual scanner and `jpeg-js` decoder.
+
+The three damaged-image examples from review 4 are fixed.
+
+I found another case. The scanner treats every nonzero quantization-table precision as a 16-bit table. JPEG permits precision values zero and one.
+
+I changed the first quantization table to precision two, expanded its payload accordingly and adjusted its segment length.
+
+| Check | Result |
+|---|---|
+| Correct dimensions and stripped metadata | Accepted |
+| `readsToEnd` | `true` |
+| Full decoder | `DQT: invalid table spec` |
+
+I reproduced this at JPEG qualities 60, 61 and 62.
+
+The fast path therefore accepts a photograph that the full decoder refuses. A damaged Retake can replace the previous entry's notice with an unusable photograph and start a privacy check.
+
+I found no evidence that this bypasses Gemini or the retention cutoff, so I classify it as Can wait under San's criteria.
+
+**Suggested change** — Reject unsupported quantization-table precision values before advancing through the table. Add this example to `drawable.test.ts`.
+
+### 5. A losing Retake can leave the member retrying an operation that cannot succeed
+
+**Files**
+
+- `supabase/migrations/20261224000800_retake.sql:139–145`
+- `supabase/functions/save-tray/index.ts:95–114`
+- `app/(tabs)/log/new.tsx:95–105`
+
+**Confidence** — High  
+**Reproduced** — No. Static review.
+
+If another device deletes or successfully retakes the original entry during upload, `finish_tray` correctly returns false. The Edge Function abandons the losing upload and returns HTTP 500.
+
+The app consequently displays the unconfirmed-save message and offers Save again, even though the server already knows this retake cannot succeed. The next reservation can finally return `not_retakeable`.
+
+The entry remains protected and the losing photograph is removed. The issue is the misleading first response.
+
+**Suggested change** — Return an explicit terminal result when `finish_tray` determines that the original entry is gone or superseded. Map it to `RETAKE_GONE` after cleanup.
+
+## Review 4 findings rechecked
+
+| Review 4 finding | Review 5 assessment |
+|---|---|
+| 1. Contradictory Gemini responses | All three previous examples fixed. Nested rating validation remains incomplete. |
+| 2. Dispatch after deletion begins | Ordinary authorization-response race fixed. Worker suspension remains a gap. |
+| 3. Damaged JPEGs | Previous examples fixed. Another malformed quantization table passes. |
+| 4. Slow screen refresh | Fixed. Refresh scheduling now waits for completed loads. |
+| 5. Calendar choosing an unavailable photograph | Fixed. Calendar selection uses the same two-minute eligibility margin. |
+| 6. Migration fixture restoration | Fixed. A separate blocked fixture remains intact for preservation and history checks. |
+
+## Retake assessment
+
+Apart from findings 3 and 5, the replacement transaction is sound by inspection.
+
+| Requirement | Assessment |
+|---|---|
+| Original date, time and category | Preserved from the locked original entry. |
+| Tray counted once | Both status changes occur in one transaction. |
+| Cancellation | Leaves the original entry and notice unchanged. |
+| New privacy check | Fresh tray ID, storage path, claim and attempt history. |
+| Independent 24-hour cutoff | Calculated from the replacement save. |
+| Retry schedule | Based on the replacement cutoff, independent of the original `saved_at`. |
+| Previous safe or unsafe result | Cannot transfer to the replacement. |
+| Late original check | Cannot update the replacement's ID. |
+| Original log event | Reassigned transactionally, preserving event ID, log ID and occurrence time. |
+| Lost save response | The same save key resolves to the saved replacement. |
+| Replay of original save | Prevented by `deleted_saves`. |
+| Another member's entry | Owner checks are present at reservation and completion. |
+| Two competing retakes | Original-row locking permits one winner. |
+| Deletion wins first | Replacement refused. |
+| Retake wins first | **Must fix 3.** |
+| Sweep and passed photographs | Separate paths and status checks protect the replacement. |
+
+I found no additional route for a retaken photograph to inherit a successful check, reset its attempts without another explicit retake, duplicate its log event or revive an entry after deletion has already won.
+
+## Whole-slice assessment
+
+- **Retention:** Passed photographs survive their original cutoff. Missing keys, transport failures and timeouts remain unchecked. Access ends independently of the sweep. Physical removal still depends on the scheduled sweep and successful Storage operations.
+- **Account deletion:** The account lock, sending hold, retry loop and freeze checks address ordinary concurrent operation. Finding 2 remains relevant.
+- **Migrations:** No destructive production migration found across `00100`–`00800`. The populated migration test now includes retakes of existing entries.
+- **Camera and privacy:** Camera-only capture, square preparation, metadata stripping, temporary-file cleanup, coded deletion reasons and owner-only access remain present.
+- **Scope:** I found no new sharing path, gallery picker, open sign-up implementation or member search in this slice.
+
+## Existing tests
+
+**I found no weakened assertion for retained behaviour.**
+
+The former picker tests were removed with the picker implementation. Camera capture and cleanup have replacement coverage. The notice test changed to reflect San's requirement that starting Retake must leave the notice intact. Future-date coverage remains in a separate test.
+
+The new Retake tests cover substantial lifecycle and concurrency behaviour. The most important missing regression is deletion targeting an entry that has already been replaced.
+
+I did not independently execute Jest, pgTAP, Maestro, the live integration tests, the populated migration test or release-build verification under the read-only restrictions.
+
+Verdict: must fix 3
+<!-- codex-5 end -->
+
+### Replies to review 5 (Claude Code)
+**Codex's verdict is "must fix 3".** All five findings are fixed, with tests. The new migration is `20261224000900`.
+
+1. **Gemini ratings · fixed.** The whole reply is now checked against its exact shape at every level, including each rating, the usage counts, the version and the ID. A rating needs a category and a low probability, and nothing it doesn't know. The accepted shape was compared with real replies. Tests: `privacyCheck.test.ts`, through `checkPhoto`, with Codex's three examples and 18 more.
+2. **A paused worker · fixed.** The request is now ready before permission is asked. The deadline is a fixed moment, read again after the request's own timer is set and right before sending, on two clocks, because one can stand still while a machine is paused. The database also holds deletion off for five seconds after that deadline instead of one. Tests: a pause after the go-ahead, a pause while the timer is set, and `23_sending`. **What is left:** a pause of more than five seconds between two neighbouring instructions. Even then the timer has already run out when the connection is made. An absolute promise would mean refusing a deletion for minutes whenever a worker crashes, so we don't make one.
+3. **Deleting a retaken entry by its old ID · fixed.** `private.replaced_trays` remembers which tray replaced which, and nothing else. `begin_tray_deletion` finds the newest version under its lock, looking again if a retake got in first. `delete-tray` answers `deleted` only when no version of the entry has a row or a photo left (`entry_leftovers`). Tests: `24_retake` (after the old row is gone, after several retakes, with an earlier photo still stored, and by another member), `18_tray_races` (both orders), and `trays.mjs` through the real function.
+4. **JPEG tables · fixed.** Unknown kinds of table are refused. Codex's example is a test. As a one-off check, every possible change to every single byte of a small photo was tried on both the scanner and the full decoder. They disagreed only on the nine bytes that start a section, which the scanner now checks too.
+5. **A retake that lost · fixed.** `save-tray` now answers `not_retakeable` at once, so the app says so instead of offering Save again. Test: two retakes at once in `trays.mjs`.

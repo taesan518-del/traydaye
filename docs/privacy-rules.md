@@ -136,7 +136,7 @@ What happens next:
 1. **Start.** The owner's session must be authenticated, or the operation is San's authorized moderation. Clients can't delete rows or objects directly.
    - Lock the target, then mark the tray `deleting` or set `profiles.deleting_at`.
    - For an account, revoke its sessions and refuse new writes, uploads, checks, photo URLs and analytics on both paths. `track` rejects frozen or deleted accounts, so an offline device replaying app events afterwards is refused. The app clears its local event queue on sign-out and deletion.
-   - Let in-flight work finish, and stop anything from completing after the freeze. If a photo may be on its way to Gemini, deletion begins once that is over, 16 seconds at most. Nothing is sent after it begins.
+   - Let in-flight work finish, and stop anything from completing after the freeze. If a photo may be on its way to Gemini, deletion begins once that is over, 20 seconds at most. The time left is checked again as the photo is sent, and deletion waits five seconds more. Only a server that froze for longer than that, at the very moment of sending, could send a photo after deletion began.
 2. **Purge.** Delete the exact tray key, or every object under the account's prefix, through the Storage API, including incomplete uploads.
    - Confirm the object is gone before removing its database reference. An object that's already gone counts as success.
    - On failure, keep an inaccessible tombstone and retry. Keep reconciling staged uploads and failed purges until none are left.
