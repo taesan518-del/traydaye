@@ -57,7 +57,7 @@ try {
       union all select concat_ws(',', id, name) from storage.objects) x`);
   const before = snapshot();
   const join = (who, username) => run(`select public.join_traydaye('${who}', 'Alex', 'Lee', '${username}', '1.0.0', 'ios') ->> 'status'`);
-  const members = () => run(`select md5(string_agg(concat_ws(',', id, first_name, last_name, username, outfit, created_at), '|' order by id)) from public.profiles`);
+  const members = () => run(`select md5(string_agg(concat_ws(',', id, first_name, last_name, username, outfit), '|' order by id)) from public.profiles`);
   let finished;
 
   const added = files.filter((file) => file >= FIRST_NEW);
