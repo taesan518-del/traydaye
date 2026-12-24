@@ -5,6 +5,14 @@ export const GEMINI_SHORT = 'Each photo is sent to Google’s Gemini to check it
 
 export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   {
+    heading: 'Your account',
+    body: 'We keep your email address, your first and last name and your username. Your email is only used to sign you in, and other members never see it.',
+  },
+  {
+    heading: 'Who can find you',
+    body: 'Every member can find you by your name or username, and see your name, username and avatar. San, who runs TrayDaye, can see members’ names too.',
+  },
+  {
     heading: 'Your photos',
     body: 'Photograph set-ups only, before the patient comes in. Location and camera details are removed before a photo leaves your phone. Only you can see the trays in your log.',
   },
@@ -15,6 +23,18 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   {
     heading: 'What happens after the check',
     body: 'A photo that passes is kept in your log until you delete it. A photo that fails is deleted. A photo that can’t be checked stays private to you and is deleted after 24 hours. Your log entry is kept each time. The check can make mistakes, so look at the photo before you save it.',
+  },
+  {
+    heading: 'Where it is kept',
+    body: 'Your account, trays and photos are stored in Sydney, with our hosting provider, Supabase.',
+  },
+  {
+    heading: 'How we learn from the pilot',
+    body: 'We count things like joining and logging a tray with PostHog, a service hosted in the EU. Each count carries a random code instead of your name, email or username, and the result of a photo’s check, but never the photo. If the app crashes, a report with no personal details goes to Sentry.',
+  },
+  {
+    heading: 'After the pilot',
+    body: 'When TrayDaye is released, your account, trays, totals and friends carry over to the released app.',
   },
   {
     heading: 'Deleting',

@@ -3,14 +3,12 @@
 ## Open guesses
 1. Background retry schedule after an `error` or `timeout`: attempts start at 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h and 23 h 45 min after `saved_at`, so 9 attempts at most. The hard cutoff is `check_cutoff_at` = `saved_at` + 24 hours, whatever the attempt count. The owner's "Try again" runs the next scheduled attempt early, but doesn't add attempts or move the cutoff.
 2. Signed photo URLs last at most 10 minutes for a friend's shared photo, and 60 seconds for the owner's own photo that isn't shared.
-3. A display name is the first name San enters on the member's invite. From the open sign-up slice, members enter their own full name and username when joining. Nobody can change either in the app.
+3. Members enter their own full name and username when joining. Nobody can change either in the app.
 4. The owner is told about a purge in the app (a one-time notice and a label on the log entry), not by push notification, since the pilot has no push notifications.
 5. A reverse wave sent before the current friendship was accepted doesn't make a new wave a "wave back".
 
-## Status: invites now, open sign-up later
-San decided on 23 Dec 2026 to replace invites with open sign-up, and to add member search. The order is in docs/spec.md: privacy check, open sign-up slice, friends slice, launch.
-- **What runs today:** single-use invites. `cohort_invites`, the private service tables and "Account and invite locking" describe the current code.
-- **What is planned:** "Open sign-up slice" and "Friends slice" below. Where they differ from the rest of this file, they apply once their slice is merged.
+## Status
+San decided on 23 Dec 2026 to replace invites with open sign-up, and to add member search. The order is in docs/spec.md. Open sign-up is built (slice 03). "Friends slice" below is planned: where it differs from the rest of this file, it applies once it is merged.
 
 ## Invariants
 
@@ -47,32 +45,13 @@ Concurrency and updates:
 | column | type | notes |
 |---|---|---|
 | id | uuid PK | = auth.users.id |
-| display_name | text | current code: copied from the invite at redemption; clients cannot change it. Replaced by the three columns below in the open sign-up slice |
-| first_name | text | open sign-up slice; entered when joining; clients cannot change it afterwards |
-| last_name | text | open sign-up slice; as `first_name` |
-| username | text unique | open sign-up slice; chosen when joining; clients cannot change it afterwards |
+| first_name | text | entered when joining; clients cannot change it afterwards |
+| last_name | text null | as `first_name`; missing only for someone who joined with an invite, until they next open the app |
+| username | text unique null | chosen when joining; clients cannot change it afterwards; missing only together with `last_name` |
 | friend_code | text unique | current code only: random, 8 characters; readable by its owner only. Never shown or used, and removed by the friends slice |
 | outfit | jsonb | map from a subset of `head`, `face`, `body` to owned outfit_items IDs in the matching slot; extra keys, nested values and unknown items are rejected |
 | welcome_answered_at | timestamptz null | friends slice; set once when the member answers the welcome offer |
 | deleting_at | timestamptz null | set by the deletion service |
-
-### cohort_invites
-Current code only. Removed by the open sign-up slice.
-
-| column | type | notes |
-|---|---|---|
-| code | text PK | random single-use secret issued by San; never reissued |
-| display_name | text | the member's first name, 1 to 30 letters, entered by San |
-| expires_at | timestamptz | |
-| used_by | uuid null | starts null |
-| used_at | timestamptz null | starts null |
-
-Redemption:
-- Public sign-up is off. Only `redeem-invite` can create an account, and only after the email address is verified by a one-time code.
-- It locks and reserves one unused, unexpired invite.
-- In one transaction it consumes the invite and creates the profile, the starter items and the founding sunglasses. Creating the Auth user is idempotent, and incomplete accounts are cleaned up.
-- No session can reach pilot data before that transaction completes. The email address stays in Auth.
-- A used invite row is deleted along with its account.
 
 ### friendships
 | column | type | notes |
@@ -311,33 +290,13 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-The first five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
+`account_deletions` and `code_sends` support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
 - None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
 
-#### invite_failures
-Counts failed invite guesses, for the limit of 30 per network address per 15 minutes.
-
-| column | type | notes |
-|---|---|---|
-| client_key | text | keyed hash (HMAC-SHA256) of the caller's IP address; not unique |
-| failed_at | timestamptz | |
-
-- A row is added for a code that was never issued, and when a pending sign-up switches to a different email.
-- **Kept:** 15 minutes, then deleted by the client's next check or the purge job.
-
-#### issued_invite_codes
-Remembers which codes were ever issued, so a used, expired, revoked or deleted code never counts as a guess and is never issued again.
-
-| column | type | notes |
-|---|---|---|
-| code_hash | bytea PK | SHA-256 hash of the code; no link to a person, account or time |
-
-- **Kept:** indefinitely. It survives account deletion and invite revocation on purpose, and no job removes it.
-
 #### account_deletions
-Records that an account's deletion has started, even if it has no profile yet, so it can't join or see a name while deletion finishes.
+Records that an account's deletion has started, even if it has no profile yet, so it can't join while deletion finishes.
 
 | column | type | notes |
 |---|---|---|
@@ -346,19 +305,8 @@ Records that an account's deletion has started, even if it has no profile yet, s
 
 - **Kept:** until the Auth user is removed, normally within the same request. If that removal fails, the cleanup job removes the user, and this row with it, once the request is an hour old.
 
-#### pending_signups
-Links an invite to the one email address currently signing up with it, so an invite can't hold more than one unverified account. It is written before Auth is contacted.
-
-| column | type | notes |
-|---|---|---|
-| code | text PK FK cohort_invites, CASCADE | the invite code |
-| email_hash | bytea unique | SHA-256 hash of the address |
-| reserved_at | timestamptz | when this sign-up last started |
-
-- **Kept:** until the person joins or starts deletion, a send fails and leaves no unverified account, the address is corrected or moves to another invite, or the invite is removed. Otherwise the cleanup job removes it after an hour, once its unverified account is gone.
-
 #### code_sends
-Reserves each invite email before Auth is asked to send it, so an address gets at most one a minute, even from overlapping requests.
+Reserves each new member's code email before Auth is asked to send it, so an address gets at most one a minute, even from overlapping requests.
 
 | column | type | notes |
 |---|---|---|
@@ -366,7 +314,7 @@ Reserves each invite email before Auth is asked to send it, so an address gets a
 | send_id | uuid | identifies the attempt, so only that attempt can release it after a failed send |
 | reserved_at | timestamptz | |
 
-- **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once.
+- **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once, and so is one whose address deletes its account.
 
 #### deleted_saves
 Remembers which saves were deleted, so a late copy of a save can't bring its tray back.
@@ -408,10 +356,8 @@ One row that lets the scheduled job call `sweep-photos`. It holds nothing about 
 | token | uuid null | proves the call came from the job; works once |
 | token_expires_at | timestamptz null | two minutes after the token was made |
 
-### Account and invite locking
-Current code only. The open sign-up slice keeps the three-step rule and replaces the invite rows of the table.
-
-Preview, joining, deletion, cleanup and sending a code can overlap for the same account or invite. They all follow one rule:
+### Account locking
+Joining, deletion, cleanup and sending a code can overlap for the same account. They all follow one rule:
 1. Take one database-wide lock (`private.lock_accounts`) until the step commits, so our own steps run one at a time. Nobody waits on Auth or email while holding it.
 2. Lock the account's `auth.users` row. Supabase Auth can't take the first lock, but it locks this row whenever it verifies, signs in or removes a user.
 3. Only then read the current state and decide.
@@ -420,32 +366,27 @@ What happens in each overlap:
 
 | Steps | If the first one wins | If the second one wins |
 |---|---|---|
-| preview, deletion or removal | the name was shown to a live account | no name |
-| preview, join | preview shows the name, then the join completes | preview answers `already_member` |
-| join, deletion | the new profile is frozen and its `sign_up` cancelled | the join is refused and the invite stays unused |
-| join, cleanup | the account, profile, invite and event are kept | the join is refused and the invite stays unused |
-| join, sending a code | the invite is used; a code still being sent is void and its unverified account is removed | the join uses the invite and the pending sign-up is cleared |
-| join, another join on the same invite | the first joins, the second is refused | the reverse |
+| join, deletion | the new profile is frozen and its `sign_up` cancelled | the join is refused |
+| join, cleanup | the account, profile and event are kept | the join is refused |
+| join, another join with the same username | the first joins, the second is told it is taken | the reverse |
 | deletion, cleanup | the frozen account is kept for an hour for the app to finish | nothing is left to delete |
 | sending a code, cleanup | the account counts as active for another hour | Auth creates a fresh account and sends the code |
 | sending, sending to the same address | one email; the second start is told a code was just sent | the reverse |
-| sending, sending to a corrected address | the correction takes over at once and the mistyped, unverified account is removed, even if its email was still being sent | the reverse |
-| entering a code, correcting the address | the verified account is kept | the mistyped account is removed and its code stops working |
-| San revoking an invite, any of these | the invite is refused | a joined member's invite can't be revoked this way |
 
 - Cleanup removes people who haven't joined an hour after their last sign-up step: created, sent a code or signed in. It never removes a joined account unless its owner asked for deletion and that stalled for an hour.
-- One lock for everyone was chosen for 20 to 40 people. The pilot can now reach 100, so the open sign-up slice must measure waits at that size.
+- **Waits at 100 people:** measured on 24 Dec 2026 on a local database. 100 people asked for a code and joined, 50 at the same moment, twice. Each step took 0.04 to 0.10 seconds on average including the wait, and none failed. One lock for everyone is fine at this size.
 
 ## Open sign-up slice
-Not built yet.
-- **Only our server function creates accounts**, as now. Supabase Auth's own public sign-up stays off.
+Built in slice 03 (`20261225000100`). There are no invites.
+- **Only our server function creates accounts.** Supabase Auth's own public sign-up stays off. The Edge Function `join` has two actions: `start` asks for a code, and `complete` joins.
+- **`start`** treats new and returning members alike. A new address becomes an unconfirmed account, and Auth's invite email carries its first code. An address that already has an account gets the normal sign-in code, which the app asks Auth for.
 - **The email is verified first.** An account is unverified until the emailed 6-digit code is entered. No session can reach pilot data until joining finishes.
-- **Joining** follows the locking rule above. In one transaction it checks that the account is live, verified and not already a member, then creates the profile with the name and username, the starter items, the founding sunglasses and the `sign_up` event.
-- **`first_name` and `last_name`:** 1 to 30 characters each. Letters, spaces, hyphens and apostrophes only, starting with a letter.
+- **Joining** (`join_traydaye`) follows the locking rule above. In one transaction it checks that the account is live, verified and not already a member, then creates the profile with the name and username, and the `sign_up` event. The starter items and founding sunglasses come with the avatar slice.
+- **`first_name` and `last_name`:** 1 to 30 characters each. Letters, spaces, hyphens and apostrophes only, starting with a letter. Curly apostrophes become straight, and extra spaces go.
 - **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username is taken", and nothing about who has it. It becomes free again when its account is deleted.
-- **Kept from the current code:** at most one code email a minute per address, removal of unfinished accounts after an hour, and `account_deletions`.
-- **Removed by a new migration:** `cohort_invites`, `invite_failures`, `issued_invite_codes` and `pending_signups`.
-- **Accounts made with invites** exist only in local databases, because no real member joins the hosted app until open sign-up is live. They are cleared from the local database only, never by a migration that would delete members on the hosted project.
+- **Half-finished sign-ups** carry on at the names screen, on the same phone or after signing in again.
+- **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
+- **Accounts made with invites** existed only in local databases. The migration deletes nobody: such a member keeps their first name and is asked for a last name and username next time, with no second `sign_up` event. The local ones were then cleared by hand.
 
 ## Friends slice
 Not built yet. It comes after open sign-up.
@@ -472,8 +413,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | Table | SELECT | INSERT | UPDATE | DELETE |
 |---|---|---|---|---|
 | analytics_delivery | Sender service; `privacy-check` and `set_bite` read the tray's `log` row internally (see Privileged operations) | Action services and `track` | Sender marks delivery once | Service after collection; account cascade |
-| profiles | Self in full; other live, unblocked members get id, name, username and equipped outfit, only through search, requests, friendships and the welcome offer; lifecycle service checks live status | Via redemption (joining, from open sign-up) | Self `outfit` only; welcome operation sets `welcome_answered_at`; service sets `deleting_at` | Account cascade only |
-| cohort_invites | San and redemption service | San | Redemption service consumes once | San revokes unused invites; used invites go with the account |
+| profiles | Self in full; other live, unblocked members get id, name, username and equipped outfit, only through search, requests, friendships and the welcome offer; lifecycle service checks live status | Via joining | Self `outfit` only; welcome operation sets `welcome_answered_at`; service sets `deleting_at` | Account cascade only |
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
 | trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
@@ -485,18 +425,15 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | reports | Reporter; San for moderation; deletion service for the tally | Via self, on another member's profile found through search, a request or a friendship, or a friend's visible tray | San changes status only | Account cascade only |
 | report_reasons | San and deletion service | Deletion service | Deletion service increments total | None |
 | outfit_items | Self-owned items; grant service; San | San seeds the catalog | None | None |
-| user_outfit_items | Self; scoped grant and rendering operations | Redemption or award trigger | None | Account cascade only |
+| user_outfit_items | Self; scoped grant and rendering operations | Joining or award trigger | None | Account cascade only |
 | achievements | Only those awarded to self; San; award operation | San seeds the catalog | None | None |
 | user_achievements | Recipient and San | San, via manual award | None | Account cascade only |
-| invite_failures | Invite check only | Invite check and sign-up start | None | Invite check and purge job, after 15 minutes |
-| issued_invite_codes | Invite check only | Trigger on a new invite | None | None |
-| account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
-| pending_signups | Sign-up and cleanup operations | Sign-up start | Sign-up start | Sign-up start, redemption, deletion service and cleanup; invite cascade |
+| account_deletions | Deletion, joining and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
 | deleted_saves | Save operation only | Tray deletion | None | Account cascade only |
 | replaced_trays | Tray deletion only | Trigger when a retake is saved | The same trigger | Account cascade only |
 | send_holds | `start_send` only | `delete-account` | `delete-account` | Account cascade only |
 | photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
-| code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release and cleanup |
+| code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release, account deletion and cleanup |
 
 `bite_counts`:
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.

@@ -4,26 +4,34 @@ import { Platform } from 'react-native';
 
 import { supabase } from '@/lib/supabase';
 
-// Calls to the redeem-invite and delete-account Edge Functions and to Supabase Auth.
+// Calls to the join and delete-account Edge Functions and to Supabase Auth.
 // Business outcomes come back as a status; network and server failures throw.
 
-type RedeemStatus =
-  | 'valid'
-  | 'started'
-  | 'redeemed'
-  | 'already_member'
-  | 'invalid_invite'
-  | 'email_unverified'
-  | 'invalid_client'
-  | 'account_deleting'
-  | 'rate_limited';
+/** `recently_sent`: a code went to this address under a minute ago, and still works. */
+export type CodeResult = 'sent' | 'recently_sent' | 'wait' | 'invalid_email';
 
-type RedeemResponse = {
-  status: RedeemStatus;
-  display_name?: string;
-  /** For `start`: who sends the code, or why none is sent right now. */
-  email?: 'sent' | 'recently_sent' | 'wait' | 'client';
-};
+/**
+ * Signed out: emails a 6-digit code, for new and returning members alike. A new address becomes an
+ * unconfirmed account until the code is entered, and the server sends its first code. An address
+ * that already has an account gets Auth's normal sign-in code.
+ */
+export async function requestCode(email: string): Promise<CodeResult> {
+  const { data, error } = await supabase.functions.invoke<{ email?: string }>('join', {
+    body: { action: 'start', email },
+  });
+  if (error) {
+    if (httpStatus(error) === 400) return 'invalid_email';
+    throw error;
+  }
+  if (data?.email === 'sent' || data?.email === 'recently_sent') return data.email;
+  if (data?.email !== 'client') throw new Error('join returned no answer');
+
+  // Public sign-up is off: Auth never creates users here. Only join can.
+  const { error: codeError } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
+  if (!codeError) return 'sent';
+  if (codeError.code === 'over_email_send_rate_limit' || codeError.code === 'over_request_rate_limit') return 'wait';
+  throw codeError;
+}
 
 function httpStatus(error: unknown): number | null {
   if (!(error instanceof FunctionsHttpError)) return null;
@@ -31,66 +39,6 @@ function httpStatus(error: unknown): number | null {
   // class, so read the status without instanceof.
   const status = (error.context as { status?: unknown } | null)?.status;
   return typeof status === 'number' ? status : null;
-}
-
-async function redeemInvite(body: Record<string, string>): Promise<RedeemResponse> {
-  const { data, error } = await supabase.functions.invoke<RedeemResponse>('redeem-invite', { body });
-  // Too many failed invite guesses from this network: 30 per 15 minutes.
-  if (httpStatus(error) === 429) return { status: 'rate_limited' };
-  if (error || !data) throw error ?? new Error('redeem-invite returned no data');
-  return data;
-}
-
-export type InviteCheck = 'valid' | 'invalid' | 'rate_limited';
-
-function toInviteCheck(status: RedeemStatus, ok: RedeemStatus): InviteCheck {
-  if (status === ok) return 'valid';
-  return status === 'rate_limited' ? 'rate_limited' : 'invalid';
-}
-
-/** Signed out: is this invite code unused and unexpired? */
-export async function checkInvite(code: string): Promise<InviteCheck> {
-  const { status } = await redeemInvite({ action: 'check', code });
-  return toInviteCheck(status, 'valid');
-}
-
-/** `wait`: this address had a code under a minute ago that no longer works. */
-export type StartResult = 'sent' | 'recently_sent' | 'wait' | 'invalid' | 'rate_limited';
-
-/**
- * Signed out, new member: registers the email against a valid invite and gets a one-time code
- * emailed. A new email is sent Auth's invite email by the server and stays unconfirmed until the
- * code is entered. An email that already has an account gets the normal sign-in code instead.
- */
-export async function startSignUp(code: string, email: string): Promise<StartResult> {
-  const response = await redeemInvite({ action: 'start', code, email });
-  if (response.status === 'rate_limited') return 'rate_limited';
-  if (response.status !== 'started') return 'invalid';
-  if (response.email === 'recently_sent' || response.email === 'wait') return response.email;
-  if (response.email === 'client') await sendCode(email);
-  return 'sent';
-}
-
-/** Signed out, returning member. Returns false if there is no account for this email. */
-export async function sendSignInCode(email: string): Promise<boolean> {
-  try {
-    await sendCode(email);
-    return true;
-  } catch (error) {
-    if (isNoAccountError(error)) return false;
-    throw error;
-  }
-}
-
-async function sendCode(email: string): Promise<void> {
-  // Public sign-up is off: Auth never creates users here. Only redeem-invite can.
-  const { error } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
-  if (error) throw error;
-}
-
-function isNoAccountError(error: unknown): boolean {
-  const code = (error as { code?: string } | null)?.code;
-  return code === 'otp_disabled' || code === 'signup_disabled' || code === 'user_not_found';
 }
 
 /** Returns false if the code is wrong or expired. */
@@ -103,44 +51,35 @@ export async function verifyCode(email: string, token: string): Promise<boolean>
   return Boolean(data.session);
 }
 
-export type InvitePreview =
-  | { status: 'valid'; displayName: string }
-  | { status: 'invalid' | 'rate_limited' | 'account_deleting' | 'already_member' };
+const JOIN_RESULTS = [
+  'joined',
+  'already_member',
+  'invalid_name',
+  'invalid_username',
+  'username_taken',
+  'email_unverified',
+  'invalid_client',
+  'account_deleting',
+] as const;
+export type JoinResult = (typeof JOIN_RESULTS)[number];
 
-/** Signed in: the display name San set on this invite, if it can be used. */
-export async function previewInvite(code: string): Promise<InvitePreview> {
-  const { status, display_name } = await redeemInvite({ action: 'preview', code });
-  if (status === 'valid' && display_name) return { status: 'valid', displayName: display_name };
-  if (status === 'rate_limited' || status === 'account_deleting' || status === 'already_member') return { status };
-  return { status: 'invalid' };
-}
+export type Names = { firstName: string; lastName: string; username: string };
 
-export type CompleteResult =
-  | 'redeemed'
-  | 'already_member'
-  | 'invalid_invite'
-  | 'rate_limited'
-  | 'account_deleting'
-  | 'failed';
-
-/** Signed in: consumes the invite and creates the profile. */
-export async function completeRedemption(code: string): Promise<CompleteResult> {
-  const { status } = await redeemInvite({
-    action: 'complete',
-    code,
-    app_version: Constants.expoConfig?.version ?? '',
-    platform: Platform.OS,
+/** Signed in: creates the profile, or adds the names missing from one made with an invite. */
+export async function joinTrayDaye(names: Names): Promise<JoinResult> {
+  const { data, error } = await supabase.functions.invoke<{ status?: JoinResult }>('join', {
+    body: {
+      action: 'complete',
+      first_name: names.firstName,
+      last_name: names.lastName,
+      username: names.username,
+      app_version: Constants.expoConfig?.version ?? '',
+      platform: Platform.OS,
+    },
   });
-  if (
-    status === 'redeemed' ||
-    status === 'already_member' ||
-    status === 'invalid_invite' ||
-    status === 'rate_limited' ||
-    status === 'account_deleting'
-  ) {
-    return status;
-  }
-  return 'failed';
+  if (error) throw error;
+  if (!data?.status || !JOIN_RESULTS.includes(data.status)) throw new Error('join returned no answer');
+  return data.status;
 }
 
 /** Deletion may or may not have happened: the server didn't confirm the account is gone. */

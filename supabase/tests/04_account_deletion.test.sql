@@ -5,8 +5,6 @@ select plan(14);
 -- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
 -- Everything here is rolled back at the end.
 delete from public.analytics_delivery;
-delete from public.cohort_invites;
-delete from private.invite_failures;
 delete from auth.users;
 
 insert into auth.users (id, email, email_confirmed_at, aud, role, created_at)
@@ -17,14 +15,11 @@ values
   ('00000000-0000-0000-0000-0000000000d4', 'midway@example.test', now(), 'authenticated', 'authenticated', now() - interval '5 minutes'),
   ('00000000-0000-0000-0000-0000000000e5', 'stalled@example.test', now(), 'authenticated', 'authenticated', now() - interval '2 days');
 
-insert into public.profiles (id, display_name, friend_code, deleting_at)
+insert into public.profiles (id, first_name, friend_code, deleting_at)
 values
   ('00000000-0000-0000-0000-0000000000a1', 'Lee', 'AAAA2222', null),
   ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333', null),
   ('00000000-0000-0000-0000-0000000000e5', 'Eli', 'EEEE5555', now() - interval '2 hours');
-
-insert into public.cohort_invites (code, display_name, expires_at, used_by, used_at)
-values ('ABCDE23456', 'Lee', now() + interval '7 days', '00000000-0000-0000-0000-0000000000a1', now());
 
 insert into public.analytics_delivery (actor_id, event, app_version, platform, delivered_at)
 values
@@ -59,18 +54,17 @@ delete from auth.users where id = '00000000-0000-0000-0000-0000000000a1';
 select is(
   (select count(*)::int from public.profiles where id = '00000000-0000-0000-0000-0000000000a1'),
   0, 'removing the Auth user removes the profile');
-select is(
-  (select count(*)::int from public.cohort_invites where code = 'ABCDE23456'),
-  0, 'removing the Auth user removes the used invite');
-
--- After deletion, the same person needs a new invite ----------------------------------------
+-- After deletion, the same person can join again as a new member ------------------------------
 insert into auth.users (id, email, email_confirmed_at, aud, role)
 values ('00000000-0000-0000-0000-0000000000f6', 'leaving@example.test', now(), 'authenticated', 'authenticated');
 set local role service_role;
 select is(
-  public.redeem_invite('00000000-0000-0000-0000-0000000000f6', 'ABCDE23456', '1.0.0', 'ios') ->> 'status',
-  'invalid_invite', 'a deleted member''s old invite code cannot be used again');
+  public.join_traydaye('00000000-0000-0000-0000-0000000000f6', 'Lee', 'Park', 'lee', '1.0.0', 'ios') ->> 'status',
+  'joined', 'someone who deleted their account can join again');
 reset role;
+select is(
+  (select count(*)::int from public.profiles where friend_code = 'AAAA2222'),
+  0, 'with nothing of the old account');
 
 -- Cleanup ----------------------------------------------------------------------------------
 select is(private.cleanup_accounts(), 2,

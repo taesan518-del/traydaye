@@ -1,18 +1,19 @@
 // User-facing copy for the sign-in screens, shared so tests and screens agree.
 
-export const INVALID_INVITE_MESSAGE =
-  "That invite code isn't valid. Check it and try again, or ask San for a new one.";
-export const USED_INVITE_MESSAGE = 'That invite code can no longer be used. Ask San for a new one.';
 export const INVALID_EMAIL_MESSAGE = 'Enter a valid email address.';
-export const NO_ACCOUNT_MESSAGE =
-  "There's no TrayDaye account for that email. You'll need an invite code to join.";
 export const WRONG_CODE_MESSAGE = "That code didn't work. Check the latest email and try again.";
 export const NETWORK_MESSAGE = "Something went wrong. Check your connection and try again.";
-export const RATE_LIMITED_MESSAGE = 'Too many tries with invite codes. Wait 15 minutes, then try again.';
 export const RECENTLY_SENT_MESSAGE =
   'We sent you a code less than a minute ago. Check your email, or try again in a minute.';
 export const WAIT_TO_RESEND_MESSAGE = 'Wait a minute before we can send that address another code.';
+export const INVALID_NAME_MESSAGE =
+  'Enter your first and last name. Each can have up to 30 letters, spaces, hyphens and apostrophes.';
+export const INVALID_USERNAME_MESSAGE =
+  'Pick a username with 3 to 20 characters: letters a to z, numbers and underscores.';
+export const USERNAME_TAKEN_MESSAGE = 'That username is taken. Try another.';
+export const FINDABLE_MESSAGE =
+  'Every member can find you by your name or username, and see your picture. San can see your name too.';
 export const DELETE_UNCONFIRMED_MESSAGE =
   "We couldn't confirm that your account was deleted. Try again. If it still doesn't work, sign in again and finish deleting.";
 export const ACCOUNT_DELETING_MESSAGE =
-  "This account is being deleted. To come back, you'll need a new invite from San.";
+  'This account is being deleted. Once that has finished, you can join again as a new member.';

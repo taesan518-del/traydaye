@@ -2,25 +2,8 @@
 appId: com.traydaye.app
 name: A mistyped email can be corrected
 ---
-- clearKeychain
-- launchApp:
-    clearState: true
-- runScript: scripts/pick_invite.js
+- runFlow: subflows/launch.yaml
 - runScript: scripts/new_email.js
-# A cold launch after clearState can take over 20 s on a busy machine (Codex's first run).
-- extendedWaitUntil:
-    visible:
-      id: invite-screen
-    timeout: 60000
-- tapOn:
-    id: invite-code-input
-- inputText: ${output.inviteCode}
-- tapOn:
-    id: invite-continue
-- extendedWaitUntil:
-    visible:
-      id: email-screen
-    timeout: 10000
 - tapOn:
     id: email-input
 # Short enough to fit in the field, so the tap below lands after its last character.
@@ -64,24 +47,9 @@ name: A mistyped email can be corrected
     visible:
       id: verify-screen
     timeout: 10000
-- runScript:
-    file: scripts/fetch_otp.js
-    env:
-      EMAIL: ${output.email}
-- tapOn:
-    id: otp-input
-- inputText: ${output.otp}
-- tapOn:
-    id: otp-continue
-- extendedWaitUntil:
-    visible:
-      id: profile-screen
-    timeout: 10000
-# The name comes from the invite and can't be edited.
-- assertVisible: Tester
-- tapOn:
-    id: join-button
+- runFlow: subflows/enter_code.yaml
+- runFlow: subflows/fill_profile.yaml
 - extendedWaitUntil:
     visible:
       id: hall-screen
-    timeout: 10000
+    timeout: 15000

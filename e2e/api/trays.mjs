@@ -92,7 +92,7 @@ async function member(name) {
   const email = `trays-${id}@example.test`;
   sql(`insert into auth.users (instance_id, id, email, email_confirmed_at, aud, role, confirmation_token, recovery_token, email_change_token_new, email_change, created_at, updated_at)
        values ('00000000-0000-0000-0000-000000000000', '${id}', '${email}', now(), 'authenticated', 'authenticated', '', '', '', '', now(), now());
-       insert into public.profiles (id, display_name, friend_code) values ('${id}', '${name}', private.random_code(8))`);
+       insert into public.profiles (id, first_name, last_name, username, friend_code) values ('${id}', '${name}', 'Test', 't' || left(replace('${id}', '-', ''), 19), private.random_code(8))`);
   await call('/auth/v1/otp', KEY, { email, create_user: false });
   let otp;
   await until(async () => {

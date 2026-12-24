@@ -1,0 +1,12 @@
+# Enters the latest code emailed to output.email.
+appId: com.traydaye.app
+---
+- runScript:
+    file: ../scripts/fetch_otp.js
+    env:
+      EMAIL: ${output.email}
+- tapOn:
+    id: otp-input
+- inputText: ${output.otp}
+- tapOn:
+    id: otp-continue

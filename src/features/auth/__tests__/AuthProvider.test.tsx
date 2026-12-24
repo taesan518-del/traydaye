@@ -1,10 +1,12 @@
-import { act, render, screen } from '@testing-library/react-native';
+import { act, render } from '@testing-library/react-native';
 import { Text } from 'react-native';
 
 import { AuthProvider, useAuth } from '../AuthProvider';
 
 type Listener = (event: string, session: unknown) => void;
 let mockListener: Listener | null = null;
+const mockProfile = jest.fn<Promise<{ data: unknown; error: unknown }>, []>();
+const mockRpc = jest.fn((..._args: unknown[]) => Promise.resolve({ data: 'none' as string, error: null }));
 
 jest.mock('@/lib/supabase', () => ({
   supabase: {
@@ -16,59 +18,51 @@ jest.mock('@/lib/supabase', () => ({
       }),
       signOut: jest.fn(() => Promise.resolve({ error: null })),
     },
-    from: jest.fn(() => ({
-      select: () => ({
-        eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }),
-      }),
-    })),
+    from: jest.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle: () => mockProfile() }) }) })),
     rpc: (...args: unknown[]) => mockRpc(...args),
   },
 }));
 
-const mockRpc = jest.fn((..._args: unknown[]) => Promise.resolve({ data: 'none' as string, error: null }));
-
-type Auth = ReturnType<typeof useAuth>;
-let auth: Auth | null = null;
-const capture = (value: Auth) => {
+let auth: ReturnType<typeof useAuth> | null = null;
+const capture = (value: ReturnType<typeof useAuth>) => {
   auth = value;
 };
-
-function Probe({ onAuth }: { onAuth: (value: Auth) => void }) {
-  const value = useAuth();
-  onAuth(value);
-  return <Text testID="pending">{value.pendingInvite?.email ?? 'none'}</Text>;
+function Probe({ onAuth }: { onAuth: typeof capture }) {
+  onAuth(useAuth());
+  return <Text>app</Text>;
 }
 
-it('forgets the pending invite and email when the session ends', async () => {
-  await render(
-    <AuthProvider>
-      <Probe onAuth={capture} />
-    </AuthProvider>,
-  );
+async function signIn(id: string) {
+  await render(<AuthProvider><Probe onAuth={capture} /></AuthProvider>);
+  await act(async () => mockListener?.('SIGNED_IN', { user: { id } }));
+}
 
-  await act(async () => {
-    mockListener?.('SIGNED_IN', { user: { id: 'u1' } });
-    auth?.setPendingInvite({ code: 'ABCDE23456', email: 'sam@example.com' });
-  });
-  expect(screen.getByTestId('pending').props.children).toBe('sam@example.com');
-
-  // Account deletion signs out through Supabase directly, not through the provider.
-  await act(async () => {
-    mockListener?.('SIGNED_OUT', null);
-  });
-  expect(screen.getByTestId('pending').props.children).toBe('none');
-});
+beforeEach(() => mockProfile.mockResolvedValue({ data: null, error: null }));
 
 it('puts an account whose deletion has started on the deleting stage (Codex finding 3)', async () => {
   mockRpc.mockResolvedValueOnce({ data: 'deleting', error: null });
-  await render(
-    <AuthProvider>
-      <Probe onAuth={capture} />
-    </AuthProvider>,
-  );
-  await act(async () => {
-    mockListener?.('SIGNED_IN', { user: { id: 'u2' } });
-  });
+  await signIn('u1');
   expect(mockRpc).toHaveBeenCalledWith('account_state');
   expect(auth?.stage).toBe('deleting');
+});
+
+it('asks someone with a confirmed address and no profile to finish joining', async () => {
+  await signIn('u2');
+  expect(auth?.stage).toBe('needs_profile');
+});
+
+it('asks a member from an invite for the names they are missing', async () => {
+  mockProfile.mockResolvedValue({ data: { id: 'u3', first_name: 'Alex', last_name: null, username: null }, error: null });
+  await signIn('u3');
+  expect(auth?.stage).toBe('needs_profile');
+  expect(auth?.profile?.first_name).toBe('Alex');
+});
+
+it('lets a member in, and out again', async () => {
+  mockProfile.mockResolvedValue({ data: { id: 'u4', first_name: 'Mina', last_name: 'Lee', username: 'mina' }, error: null });
+  await signIn('u4');
+  expect(auth?.stage).toBe('member');
+  await act(async () => mockListener?.('SIGNED_OUT', null));
+  expect(auth?.stage).toBe('signed_out');
+  expect(auth?.profile).toBeNull();
 });

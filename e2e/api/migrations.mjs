@@ -29,7 +29,8 @@ try {
   run(`create schema extensions; create extension pgcrypto schema extensions; create extension "uuid-ossp" schema extensions;
     create schema cron; create table cron.job (jobname text primary key, schedule text, command text);
     create function cron.schedule(text, text, text) returns void language sql as
-      'insert into cron.job values ($1, $2, $3) on conflict (jobname) do update set schedule = $2, command = $3';`);
+      'insert into cron.job values ($1, $2, $3) on conflict (jobname) do update set schedule = $2, command = $3';
+    create function cron.unschedule(text) returns boolean language sql as 'delete from cron.job where jobname = $1 returning true';`);
   // Supabase's own Auth and Storage tables, without our trigger on them, which a migration adds.
   run(inDb(['pg_dump', '-U', 'postgres', '--schema-only', '-n', 'auth', '-n', 'storage', 'postgres']), false);
   run('drop trigger if exists guard_tray_photo on storage.objects');
@@ -41,6 +42,7 @@ try {
   run(`insert into auth.users (id, email, email_confirmed_at, aud, role) values
       ('${A}', 'a@example.test', now(), 'authenticated', 'authenticated'), ('${B}', 'b@example.test', now(), 'authenticated', 'authenticated');
     insert into public.profiles (id, display_name, friend_code) values ('${A}', 'Alex', 'AAAA2222'), ('${B}', 'Bea', 'BBBB3333');
+    insert into public.cohort_invites (code, display_name, expires_at, used_by, used_at) values ('ABCDE23456', 'Alex', now(), '${A}', now()), ('BCDEF23456', 'Bea', now(), '${B}', now()), ('CDEFG23456', 'Cy', now(), null, null);
     insert into public.analytics_delivery (actor_id, event, app_version, platform) values ('${A}', 'sign_up', '1.0.0', 'ios'), ('${B}', 'sign_up', '1.0.0', 'ios');
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select ('10000000-0000-0000-0000-00000000000' || n)::uuid, case when n < 5 then '${A}'::uuid else '${B}' end, gen_random_uuid(), 'endo', ('2026-12-0' || n)::date from generate_series(1, 6) n;
     insert into storage.objects (bucket_id, name) select 'tray-photos', owner_id || '/' || id || '.jpg' from public.trays where id <> '${tray(3)}';
@@ -50,7 +52,7 @@ try {
     update public.trays set status = 'check_failed', saved_at = now() - interval '3 days', check_cutoff_at = now() - interval '2 days', photo_purged_at = now(), purge_reason = 'check_expired' where id = '${tray(3)}';`);
   const snapshot = () => run(`select md5(string_agg(r, '|' order by r)) from (
       select concat_ws(',', id, owner_id, save_key, procedure_category, tray_date, created_at, saved_at, check_cutoff_at, photo_purged_at) r from public.trays
-      union all select concat_ws(',', id, display_name, friend_code, outfit) from public.profiles
+      union all select concat_ws(',', id, coalesce(to_jsonb(p) ->> 'first_name', to_jsonb(p) ->> 'display_name'), friend_code, outfit) from public.profiles p
       union all select concat_ws(',', event_id, actor_id, event, occurred_at) from public.analytics_delivery
       union all select concat_ws(',', id, name) from storage.objects) x`);
   const before = snapshot();
@@ -81,6 +83,14 @@ try {
   check('the first run starts both checks', run('select private.run_privacy_checks()'), '2');
   run(`select public.claim_check(claim), public.finish_check(claim, 'safe', '{}', 'test', 1) from public.privacy_checks where tray_id = '${tray(1)}'`);
   check('and an old photo can pass and be kept', run(`select status from public.trays where id = '${tray(1)}'`), 'private');
+  // Members who joined with an invite, after open sign-up
+  check('both are still members, with only their names to finish', run('select string_agg(concat_ws(\' \', first_name, last_name, username), \',\' order by first_name) from public.profiles'), 'Alex,Bea');
+  const join = (who, username) => run(`select public.join_traydaye('${who}', 'Alex', 'Lee', '${username}', '1.0.0', 'ios') ->> 'status'`);
+  check('one adds a last name and username', join(A, 'alexlee'), 'joined');
+  check('which the other cannot take', join(B, 'AlexLee'), 'username_taken');
+  check('and has no second sign_up', run(`select count(*) from public.analytics_delivery where actor_id = '${A}' and event = 'sign_up'`), '1');
+  check('nothing about invites is left', run(`select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'private') and c.relname ~ 'invite|pending_signups'`), '0');
+  check('nor any function that still mentions them', run(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prosrc ~ 'cohort_invites|invite_failures|issued_invite|pending_signups|display_name'`), '0');
   // Entries from before the upgrade can be retaken: one that failed its check, and one never checked.
   for (const [owner, entry, key] of [[B, tray(6), 7], [A, tray(3), 8]]) {
     const was = run(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${entry}'`);

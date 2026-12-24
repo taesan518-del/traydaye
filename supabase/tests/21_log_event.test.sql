@@ -6,7 +6,7 @@ set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, display_name, friend_code) values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222');
+insert into public.profiles (id, first_name, friend_code) values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222');
 \set a '00000000-0000-0000-0000-0000000000a1'
 create function pg_temp.reserve() returns jsonb language sql as $$
   select public.reserve_tray('00000000-0000-0000-0000-0000000000a1', '20000000-0000-0000-0000-000000000001', 'exam', current_date) $$;

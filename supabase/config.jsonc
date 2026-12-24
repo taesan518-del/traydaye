@@ -76,7 +76,7 @@
 
     "seed": {
       // If enabled, seeds the database after migrations during a db reset.
-      "enabled": true,
+      "enabled": false,
       // Specifies an ordered list of seed files to load during db reset.
       // Supports glob patterns relative to supabase directory: "./seeds/*.sql"
       "sql_paths": ["./seed.sql"]
@@ -203,7 +203,7 @@
     // Requires enable_refresh_token_rotation = true.
     "refresh_token_reuse_interval": 10,
     // Allow/disallow new user signups to your project. Existing users can still sign in.
-    // TrayDaye: off. Only the redeem-invite Edge Function creates users (AGENTS.md rule 10).
+    // TrayDaye: off. Only the join Edge Function creates users, so every sign-up goes through our checks.
     "enable_signup": false,
     // Allow/disallow anonymous sign-ins to your project.
     "enable_anonymous_sign_ins": false,
@@ -286,7 +286,7 @@
       // TrayDaye signs in with a 6-digit code only, never a link. New users get the
       // confirmation template on their first code and the magic link template after that.
       "template": {
-        // A new member's first code. redeem-invite creates them as an unconfirmed, invited user,
+        // A new member's first code. join creates them as an unconfirmed, invited user,
         // and entering this code is what confirms the email.
         "invite": {
           "subject": "Your TrayDaye code",
@@ -461,10 +461,10 @@
     }
   },
 
-  // redeem-invite serves signed-out callers, so the gateway doesn't require a JWT; the function
+  // join serves signed-out callers, so the gateway doesn't require a JWT; the function
   // verifies the user itself for its signed-in actions. delete-account always needs a JWT.
   "functions": {
-    "redeem-invite": { "verify_jwt": false },
+    "join": { "verify_jwt": false },
     "delete-account": { "verify_jwt": true },
     "save-tray": { "verify_jwt": true },
     "delete-tray": { "verify_jwt": true },

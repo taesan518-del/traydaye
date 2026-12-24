@@ -1,0 +1,13 @@
+# From the email screen: asks for a code for output.email, and enters it.
+appId: com.traydaye.app
+---
+- tapOn:
+    id: email-input
+- inputText: ${output.email}
+- tapOn:
+    id: email-continue
+- extendedWaitUntil:
+    visible:
+      id: verify-screen
+    timeout: 10000
+- runFlow: enter_code.yaml

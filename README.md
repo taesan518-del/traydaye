@@ -20,20 +20,6 @@ npm run ios                         # builds and runs the development build (com
 Sign-in emails don't leave your machine locally. Read the 6-digit code in Mailpit at
 http://127.0.0.1:54324.
 
-### Issuing an invite
-
-In Studio (http://127.0.0.1:54323) > SQL editor. Local only: no real member joins the hosted app
-until open sign-up is live.
-
-```sql
-select private.issue_invite('Alex', now() + interval '30 days');  -- returns the code to send
-```
-
-The name is the member's first name (1 to 30 letters). Members can't change it in the app.
-
-`supabase/seed.sql` also creates 200 local-only test invites for the Maestro flows
-(`E2ETEST222` and up, name "Tester"). `supabase db reset` restores any that have been used.
-
 ## The Gemini key
 
 The privacy check needs a paid-tier Gemini key in `supabase/functions/.env`, which git ignores:
@@ -65,7 +51,7 @@ supabase test db
 maestro test e2e/        # needs the app installed on a booted iOS Simulator; see docs/reviews/slice-01.md
 node e2e/api/migrations.mjs   # new migrations against a scratch database with existing members and trays
 node e2e/api/trays.mjs        # saving, checking, viewing and deleting trays on the local stack, about four minutes
-bash e2e/api/smoke.sh         # optional: API-level sign-up and deletion against the local stack
+node e2e/api/join.mjs         # joining, signing in and deleting an account on the local stack, about five seconds
 ```
 
 `trays.mjs` and Maestro need the functions started with a made-up Gemini, so that no test sends a

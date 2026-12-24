@@ -15,7 +15,7 @@ create function pg_temp.state(p_tray uuid) returns text language sql as $$
   select pg_temp.q('setup', format('select status::text from public.trays where id = %L', p_tray)) $$;
 select extensions.dblink_exec('setup', format(
   $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
-    insert into public.profiles (id, display_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.profiles (id, first_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select x, %L, gen_random_uuid(), 'exam', current_date from unnest(array[%L, %L, %L]::uuid[]) x;
     insert into storage.objects (bucket_id, name) select 'tray-photos', owner_id || '/' || id || '.jpg' from public.trays where owner_id = %L$$,
   u, u || '@race.example.test', u, u, u, t1, t2, t3, u)) from c;

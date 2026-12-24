@@ -1,0 +1,19 @@
+# From the profile screen: joins as Mina Lee with output.username.
+appId: com.traydaye.app
+---
+- extendedWaitUntil:
+    visible:
+      id: profile-screen
+    timeout: 15000
+- tapOn:
+    id: first-name-input
+- inputText: Mina
+- tapOn:
+    id: last-name-input
+- inputText: Lee
+- tapOn:
+    id: username-input
+- inputText: ${output.username}
+- hideKeyboard
+- tapOn:
+    id: join-button

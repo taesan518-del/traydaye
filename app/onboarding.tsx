@@ -1,164 +1,66 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
-import { completeRedemption, previewInvite } from '@/features/auth/api';
+import { joinTrayDaye, type JoinResult } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/AuthProvider';
 import {
-  INVALID_INVITE_MESSAGE,
+  FINDABLE_MESSAGE,
+  INVALID_NAME_MESSAGE,
+  INVALID_USERNAME_MESSAGE,
   NETWORK_MESSAGE,
-  RATE_LIMITED_MESSAGE,
-  USED_INVITE_MESSAGE,
+  USERNAME_TAKEN_MESSAGE,
 } from '@/features/auth/messages';
-import { formatInviteCode, isValidInviteCode, normalizeInviteCode } from '@/features/auth/validation';
-import { Body, Button, ErrorText, Field, Loading, Screen, Title } from '@/lib/ui';
+import {
+  isValidName,
+  isValidUsername,
+  NAME_LENGTH,
+  normalizeName,
+  normalizeUsername,
+  USERNAME_LENGTH,
+} from '@/features/auth/validation';
+import { Body, Button, ErrorText, Field, Screen, Title } from '@/lib/ui';
+
+const REFUSALS: Partial<Record<JoinResult, string>> = {
+  invalid_name: INVALID_NAME_MESSAGE,
+  invalid_username: INVALID_USERNAME_MESSAGE,
+  username_taken: USERNAME_TAKEN_MESSAGE,
+  invalid_client: NETWORK_MESSAGE,
+};
 
 /**
- * Signed in, no profile yet. With an invite from this sign-in, shows the profile form.
- * Without one (for example, after the app restarted or the account was deleted), asks for an invite.
- * No profile can be created without a valid invite.
+ * Step 3: the name and username. Reached with a confirmed email and no finished profile, so also by
+ * someone who closed the app half-way through joining, and by a member who joined with an invite,
+ * whose first name is filled in.
  */
 export default function OnboardingScreen() {
-  const { pendingInvite, setPendingInvite, refreshProfile, signOut } = useAuth();
-  // The preview for an invite code. A result for a different code counts as not loaded.
-  const [preview, setPreview] = useState<{ code: string; displayName: string } | null>(null);
+  const { profile, refreshProfile, signOut } = useAuth();
+  const [first, setFirst] = useState(profile?.first_name ?? '');
+  const [last, setLast] = useState('');
+  const [username, setUsername] = useState('');
   const [error, setError] = useState<string | null>(null);
-
-  const code = pendingInvite?.code ?? null;
-
-  useEffect(() => {
-    if (!code) return;
-    let active = true;
-    previewInvite(code)
-      .then((result) => {
-        if (!active) return;
-        if (result.status === 'valid') {
-          setPreview({ code, displayName: result.displayName });
-        } else if (result.status === 'account_deleting' || result.status === 'already_member') {
-          // Deleted or joined elsewhere: reload, which moves the app to the right screen.
-          setPendingInvite(null);
-          void refreshProfile();
-        } else {
-          setError(result.status === 'rate_limited' ? RATE_LIMITED_MESSAGE : INVALID_INVITE_MESSAGE);
-          setPendingInvite(null);
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        setError(NETWORK_MESSAGE);
-        setPendingInvite(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [code, setPendingInvite, refreshProfile]);
-
-  const displayName = preview && preview.code === code ? preview.displayName : null;
-
-  if (code && !displayName) return <Loading />;
-
-  if (code && displayName) {
-    return (
-      <ProfileForm
-        code={code}
-        displayName={displayName}
-        onInvalid={() => {
-          setPendingInvite(null);
-          setError(USED_INVITE_MESSAGE);
-        }}
-        onJoined={async () => {
-          await refreshProfile();
-          // The invite is used; don't keep the code or email in memory.
-          setPendingInvite(null);
-        }}
-      />
-    );
-  }
-
-  return (
-    <InviteForm
-      key={error ?? ''}
-      initialError={error}
-      onAccepted={(accepted) => {
-        setError(null);
-        setPendingInvite({ code: accepted });
-      }}
-      onSignOut={signOut}
-    />
-  );
-}
-
-function InviteForm({
-  initialError,
-  onAccepted,
-  onSignOut,
-}: {
-  initialError: string | null;
-  onAccepted: (code: string) => void;
-  onSignOut: () => Promise<void>;
-}) {
-  const [input, setInput] = useState('');
-  const [error, setError] = useState<string | null>(initialError);
-
-  function onContinue() {
-    const code = normalizeInviteCode(input);
-    if (!isValidInviteCode(code)) {
-      setError(INVALID_INVITE_MESSAGE);
-      return;
-    }
-    onAccepted(code);
-  }
-
-  return (
-    <Screen testID="onboarding-invite-screen">
-      <Title>You need an invite</Title>
-      <Body>TrayDaye is invite only. Enter the code San sent you to finish joining.</Body>
-      <Field
-        label="Invite code"
-        testID="invite-code-input"
-        value={input}
-        onChangeText={(text) => setInput(formatInviteCode(text))}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        autoComplete="off"
-        maxLength={11}
-        placeholder="ABCDE-23456"
-        onSubmitEditing={onContinue}
-      />
-      <ErrorText testID="invite-error">{error}</ErrorText>
-      <Button title="Continue" testID="invite-continue" onPress={onContinue} />
-      <Button title="Use a different email" kind="secondary" testID="sign-out" onPress={() => void onSignOut()} />
-    </Screen>
-  );
-}
-
-function ProfileForm({
-  code,
-  displayName,
-  onInvalid,
-  onJoined,
-}: {
-  code: string;
-  displayName: string;
-  onInvalid: () => void;
-  onJoined: () => Promise<void>;
-}) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function onJoin() {
-    setBusy(true);
+    if (busy) return;
+    const names = {
+      firstName: normalizeName(first),
+      lastName: normalizeName(last),
+      username: normalizeUsername(username),
+    };
     setError(null);
+    if (!isValidName(names.firstName) || !isValidName(names.lastName)) {
+      setError(INVALID_NAME_MESSAGE);
+      return;
+    }
+    if (!isValidUsername(names.username)) {
+      setError(INVALID_USERNAME_MESSAGE);
+      return;
+    }
+    setBusy(true);
     try {
-      const result = await completeRedemption(code);
-      if (result === 'redeemed' || result === 'already_member' || result === 'account_deleting') {
-        // For account_deleting, the reload moves the app to the deleting screen.
-        await onJoined();
-      } else if (result === 'invalid_invite') {
-        onInvalid();
-      } else if (result === 'rate_limited') {
-        setError(RATE_LIMITED_MESSAGE);
-      } else {
-        setError(NETWORK_MESSAGE);
-      }
+      const refusal = REFUSALS[await joinTrayDaye(names)];
+      if (refusal) setError(refusal);
+      // Joined here or elsewhere, or being deleted: the reload moves the app to the right screen.
+      else await refreshProfile();
     } catch {
       setError(NETWORK_MESSAGE);
     } finally {
@@ -169,13 +71,46 @@ function ProfileForm({
   return (
     <Screen testID="profile-screen">
       <Title>Your profile</Title>
-      <Field label="Name" testID="profile-display-name" value={displayName} editable={false} />
-      <Body>
-        This is the name your friends will see. San set it from your invite, so it can&apos;t be
-        changed in the app.
-      </Body>
+      <Body>{FINDABLE_MESSAGE}</Body>
+      <Field
+        label="First name"
+        testID="first-name-input"
+        value={first}
+        onChangeText={setFirst}
+        maxLength={NAME_LENGTH}
+        autoCapitalize="words"
+        autoCorrect={false}
+        autoComplete="given-name"
+        textContentType="givenName"
+        returnKeyType="next"
+      />
+      <Field
+        label="Last name"
+        testID="last-name-input"
+        value={last}
+        onChangeText={setLast}
+        maxLength={NAME_LENGTH}
+        autoCapitalize="words"
+        autoCorrect={false}
+        autoComplete="family-name"
+        textContentType="familyName"
+        returnKeyType="next"
+      />
+      <Field
+        label="Username"
+        testID="username-input"
+        value={username}
+        onChangeText={(text) => setUsername(normalizeUsername(text))}
+        maxLength={USERNAME_LENGTH}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        returnKeyType="done"
+        onSubmitEditing={() => void onJoin()}
+      />
       <ErrorText testID="profile-error">{error}</ErrorText>
       <Button title="Join TrayDaye" testID="join-button" busy={busy} onPress={() => void onJoin()} />
+      <Button title="Use a different email" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
     </Screen>
   );
 }

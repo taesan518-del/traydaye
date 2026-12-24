@@ -1,6 +1,6 @@
-# Acceptance 2: delete the account from Me > Settings; signing in again asks for an invite.
+# Acceptance 2: delete the account from Me > Settings. The same address then joins as somebody new.
 appId: com.traydaye.app
-name: A deleted member needs a new invite
+name: A deleted member starts again as a new one
 ---
 - runFlow: subflows/sign_up.yaml
 - tapOn:
@@ -12,20 +12,12 @@ name: A deleted member needs a new invite
 - tapOn: Delete
 - extendedWaitUntil:
     visible:
-      id: invite-screen
+      id: email-screen
     timeout: 15000
-# Trying to sign in with the same email finds no account and points back to an invite.
-- tapOn:
-    id: sign-in-link
-- tapOn:
-    id: email-input
-- inputText: ${output.email}
-- tapOn:
-    id: email-continue
+- runFlow: subflows/enter_email.yaml
 - extendedWaitUntil:
-    visible: "There's no TrayDaye account for that email.*"
-    timeout: 10000
-- tapOn:
-    id: go-to-invite
-- assertVisible:
-    id: invite-screen
+    visible:
+      id: profile-screen
+    timeout: 15000
+# Nothing of the old account is filled in.
+- assertNotVisible: Mina

@@ -1,33 +1,16 @@
-// Client-side checks for the sign-in screens. The database constraints are the source of truth;
-// these only give fast feedback. Keep the alphabet in step with
-// supabase/migrations/20261222000100_profiles_and_invites.sql.
+// Client-side checks for the sign-in screens. The database constraints are the source of truth
+// (supabase/migrations/20261225000100_open_sign_up.sql); these only give fast feedback.
 
-/** Digits 2-9 and A-Z without I, L and O. */
-export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-export const INVITE_CODE_LENGTH = 10;
 export const OTP_LENGTH = 6;
+export const NAME_LENGTH = 30;
+export const USERNAME_LENGTH = 20;
 
-const INVITE_CODE_PATTERN = new RegExp(`^[${CODE_ALPHABET}]{${INVITE_CODE_LENGTH}}$`);
 const OTP_PATTERN = new RegExp(`^[0-9]{${OTP_LENGTH}}$`);
 // Deliberately simple: one @, no spaces, a dot in the domain. Supabase Auth does the real check.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_EMAIL_LENGTH = 254;
-
-/** Uppercases and removes spaces and dashes (including typographic dashes). */
-export function normalizeInviteCode(input: string): string {
-  return input.toUpperCase().replace(/[\s\-\u2010-\u2015]/g, '');
-}
-
-/** Expects a normalized code. */
-export function isValidInviteCode(code: string): boolean {
-  return INVITE_CODE_PATTERN.test(code);
-}
-
-/** Shows a code as two groups of five, e.g. ABCDE-23456. */
-export function formatInviteCode(input: string): string {
-  const code = normalizeInviteCode(input);
-  return code.length > 5 ? `${code.slice(0, 5)}-${code.slice(5)}` : code;
-}
+const NAME_PATTERN = /^\p{L}[\p{L} '-]{0,29}$/u;
+const USERNAME_PATTERN = /^[a-z0-9_]{3,20}$/;
 
 export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase();
@@ -44,4 +27,24 @@ export function normalizeOtp(input: string): string {
 
 export function isValidOtp(code: string): boolean {
   return OTP_PATTERN.test(code);
+}
+
+/** Straight apostrophes, single spaces, none at the ends. iPhones type curly apostrophes. */
+export function normalizeName(input: string): string {
+  return input.normalize('NFC').replace(/[’‘ʼ]/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+/** Expects a normalized name. */
+export function isValidName(name: string): boolean {
+  return NAME_PATTERN.test(name);
+}
+
+/** Usernames are kept in lower case, so Mina and mina can't be two people. */
+export function normalizeUsername(input: string): string {
+  return input.trim().toLowerCase();
+}
+
+/** Expects a normalized username. */
+export function isValidUsername(username: string): boolean {
+  return USERNAME_PATTERN.test(username);
 }

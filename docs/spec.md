@@ -52,7 +52,7 @@ San's decision, 23 Dec 2026. A small slice, finished before launch. Members can 
 ## Open sign-up and friends
 San's decision, 23 Dec 2026.
 
-**Order:** privacy check, then the open sign-up slice, then the friends slice. All are finished before launch on 18 January 2027. **Until the open sign-up slice is merged, the code keeps using single-use invites.**
+**Order:** privacy check, then the open sign-up slice, then the friends slice. All are finished before launch on 18 January 2027. Open sign-up is built (slice 03).
 
 ### Open sign-up slice
 1. The person installs the app from the TestFlight link and enters their email.

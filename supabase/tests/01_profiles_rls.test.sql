@@ -1,12 +1,10 @@
 -- profiles: only the owner can read and edit their profile; signed-out clients read nothing.
 begin;
-select plan(24);
+select plan(28);
 
 -- Start from empty tables so local data (e.g. from Maestro runs) can't affect counts.
 -- Everything here is rolled back at the end.
 delete from public.analytics_delivery;
-delete from public.cohort_invites;
-delete from private.invite_failures;
 delete from auth.users;
 
 -- Fixtures (as postgres, which bypasses RLS).
@@ -15,7 +13,7 @@ values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated'),
   ('00000000-0000-0000-0000-0000000000b2', 'stranger@example.test', now(), 'authenticated', 'authenticated');
 
-insert into public.profiles (id, display_name, friend_code)
+insert into public.profiles (id, first_name, friend_code)
 values
   ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222'),
   ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333');
@@ -35,12 +33,17 @@ select throws_ok(
   'a signed-out client cannot read profiles'
 );
 select throws_ok(
+  'select username from public.profiles',
+  '42501', null,
+  'or usernames'
+);
+select throws_ok(
   $$update public.profiles set outfit = '{}'::jsonb$$,
   '42501', null,
   'a signed-out client cannot update profiles'
 );
 select throws_ok(
-  $$insert into public.profiles (id, display_name, friend_code)
+  $$insert into public.profiles (id, first_name, friend_code)
     values ('00000000-0000-0000-0000-0000000000c3', 'Cal', 'CCCC4444')$$,
   '42501', null,
   'a signed-out client cannot insert profiles'
@@ -63,7 +66,7 @@ select is(
   'the owner sees exactly one profile'
 );
 select is(
-  (select display_name from public.profiles where id = '00000000-0000-0000-0000-0000000000a1'),
+  (select first_name from public.profiles where id = '00000000-0000-0000-0000-0000000000a1'),
   'Alex',
   'the owner reads their own profile in full'
 );
@@ -95,10 +98,22 @@ select throws_ok(
   'an outfit with unknown items is rejected'
 );
 select throws_ok(
-  $$update public.profiles set display_name = 'Mallory'
+  $$update public.profiles set first_name = 'Mallory'
     where id = '00000000-0000-0000-0000-0000000000a1'$$,
   '42501', null,
-  'the owner cannot change their display name'
+  'the owner cannot change their first name'
+);
+select throws_ok(
+  $$update public.profiles set username = 'mallory'
+    where id = '00000000-0000-0000-0000-0000000000a1'$$,
+  '42501', null,
+  'or their username'
+);
+select throws_ok(
+  $$update public.profiles set last_name = 'Mallory'
+    where id = '00000000-0000-0000-0000-0000000000a1'$$,
+  '42501', null,
+  'or their last name'
 );
 select throws_ok(
   $$update public.profiles set friend_code = 'ZZZZ9999'
@@ -119,7 +134,7 @@ select throws_ok(
   'the owner cannot change their profile ID'
 );
 select throws_ok(
-  $$insert into public.profiles (id, display_name, friend_code)
+  $$insert into public.profiles (id, first_name, friend_code)
     values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'DDDD5555')$$,
   '42501', null,
   'a member cannot create a profile directly'
@@ -141,6 +156,11 @@ select is(
   0,
   'a non-friend cannot read the owner''s profile'
 );
+select is(
+  (select count(*)::int from public.profiles where first_name = 'Alex' or username is not null),
+  0,
+  'or find it by name or username'
+);
 with u as (
      update public.profiles set outfit = '{}'::jsonb
      where id = '00000000-0000-0000-0000-0000000000a1'
@@ -149,7 +169,7 @@ select is(count(*)::int, 0, 'a non-friend cannot edit the owner''s profile') fro
 
 reset role;
 
--- An authenticated user with no profile (redemption not finished) --------------
+-- An authenticated user with no profile (joining not finished) --------------
 insert into auth.users (id, email, email_confirmed_at, aud, role)
 values ('00000000-0000-0000-0000-0000000000c3', 'pending@example.test', now(), 'authenticated', 'authenticated');
 

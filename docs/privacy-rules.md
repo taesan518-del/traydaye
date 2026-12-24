@@ -11,8 +11,7 @@ Before capture:
 - The photo library picker from slice 02a is gone. The simulator has no camera, so its test builds use a made-up tray picture. `metro.config.js` refuses to put that picture in a build for a phone or TestFlight.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
 - Use only the fixed fields in data-model.md.
-- **Names now:** display names are first names San enters on the invite. Members can't edit them.
-- **Names from the open sign-up slice:** members enter their own full name and choose a username when joining. They can't change them in the app. These are the only text fields members fill in that others can see. A name or username that includes patient information breaks rule 7, and members can report it.
+- **Names:** members enter their own full name and choose a username when joining. They can't change them in the app. These are the only text fields members fill in that others can see. A name or username that includes patient information breaks rule 7, and members can report it.
 
 Preparing the photo:
 - Resize to 1080 × 1080 JPEG, strip EXIF, GPS and every other metadata field, and keep it to 1 MB at most.
@@ -153,7 +152,7 @@ What happens next:
 
 ## External processing (pilot privacy notice)
 
-The notice is in the app under Me > Settings > Privacy notice (`src/features/privacy/notice.ts`). Slice 02b wrote the parts about photos and Gemini. The other lines below are added with the slices they belong to, and all of them before any real member joins.
+The notice is in the app under Me > Settings > Privacy notice (`src/features/privacy/notice.ts`). Slice 02b wrote the parts about photos and Gemini, and slice 03 the rest. The email screen links to it too, so people can read it before joining. Later slices keep it up to date.
 
 The notice must describe:
 - That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.
@@ -162,7 +161,7 @@ The notice must describe:
 - Paid-tier Gemini checking every photo, private logs included, with failing photos deleted.
 - PostHog's EU cloud receiving the pseudonymous events listed in analytics-events.md, including the per-log correlation ID and the check outcome.
 
-What never goes to PostHog or Sentry: images, paths, labels, model findings, names, usernames, search text, email addresses, invite codes, report data or free text.
+What never goes to PostHog or Sentry: images, paths, labels, model findings, names, usernames, search text, email addresses, sign-in codes, report data or free text.
 - Turn off session replay and automatic payload capture.
 - A crash report carries only the error type, a fixed error code and code locations, plus the report's ID, time, severity, platform and app version. The error message is never sent. Neither are URLs, headers, breadcrumbs, attachments or device details.
 - Sentry's native crash reporter stays off, because its reports include message text that the app can't remove first.

@@ -27,7 +27,7 @@ function RootNavigator() {
       <Stack.Protected guard={stage === 'signed_out'}>
         <Stack.Screen name="(auth)" />
       </Stack.Protected>
-      <Stack.Protected guard={stage === 'needs_invite'}>
+      <Stack.Protected guard={stage === 'needs_profile'}>
         <Stack.Screen name="onboarding" />
       </Stack.Protected>
       <Stack.Protected guard={stage === 'member'}>
