@@ -7,6 +7,7 @@ San, 24 Dec 2026: no real member is invited until everything here is done. Each 
 |---|---|---|---|---|
 | 1 | 02b, review 3, finding 4 | Photo checks and clean-up run late for a moment. No photo is shown for longer, because links have their own cutoff. | The scheduled job that retries checks reaches a tray that is locked by something else, such as a save, and waits for it before going on to other members' trays. | Skip a locked tray and pick it up a minute later (`skip locked`), then read the deadline again. Handle expired photos in a transaction of their own. |
 | 2 | 03, Claude Code | Someone makes the app send code emails to many addresses that aren't theirs, or uses up the hourly email allowance so that real people can't join. | Each address is limited to one code a minute, but one person can ask for many addresses. | Set Auth's hourly email limit on the hosted project, and turn on Supabase's captcha or add a limit per network address to `join`. |
+| 3 | 03, review 1, finding 5 | Someone who types another person's email address learns whether it has a TrayDaye account. | The app, and Supabase Auth behind it, answers differently for a new address and a member's. | San decides whether this is fine for the pilot. If not, send every code from the server and always give the same answer. |
 
 ## To test or set up
 | # | What | Who |

@@ -73,6 +73,8 @@ async function joining() {
   check('asking again within a minute sends nothing', again.data.email === 'recently_sent' && (await inbox(email)).length === 1, again);
   const direct = await call('/auth/v1/otp', KEY, { email: address('nobody'), create_user: true });
   check('Auth never signs up an address by itself', direct.status >= 400 && users(address('nobody')) === '0', direct);
+  const early = await signInCode(email);
+  check('nor sends its own code to one nobody has confirmed', early.status >= 400 && (await inbox(email)).length === 1, early);
   const wrong = await verify(email, code === '000000' ? '000001' : '000000');
   check('a wrong code is refused', wrong.status >= 400 && !wrong.data.access_token, wrong);
   const session = (await verify(email, code)).data;

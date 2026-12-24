@@ -18,7 +18,7 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   },
   {
     heading: 'Checked by Google’s Gemini',
-    body: 'Every photo you save, private ones included, is sent to Google’s Gemini, an AI service, to look for faces, names, screens, X-rays and patient documents. Your name, email address and account aren’t sent with it. Google may process it outside Australia.',
+    body: 'Every photo you save, private ones included, is sent to the paid version of Google’s Gemini, an AI service, to look for faces, names, screens, X-rays and patient documents. Your name, email address and account aren’t sent with it. Google may process it outside Australia.',
   },
   {
     heading: 'What happens after the check',
@@ -30,7 +30,7 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   },
   {
     heading: 'How we learn from the pilot',
-    body: 'We count things like joining and logging a tray with PostHog, a service hosted in the EU. Each count carries a random code instead of your name, email or username, and the result of a photo’s check, but never the photo. If the app crashes, a report with no personal details goes to Sentry.',
+    body: 'We count things like joining and logging a tray with PostHog, a service hosted in the EU. Each count carries a random code that stands for your account, and one for the tray if it is about a tray, so counts can be linked to each other but don’t show your name, email or username. Photos and the results of checking your private photos are never included. If the app crashes, a report with no personal details goes to Sentry.',
   },
   {
     heading: 'After the pilot',

@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { Alert } from 'react-native';
 
 import { joinTrayDaye, type JoinResult } from '@/features/auth/api';
 import { useAuth } from '@/features/auth/AuthProvider';
 import {
   FINDABLE_MESSAGE,
+  SIGN_IN_AGAIN_MESSAGE,
   INVALID_NAME_MESSAGE,
   INVALID_USERNAME_MESSAGE,
   NETWORK_MESSAGE,
@@ -29,7 +31,7 @@ const REFUSALS: Partial<Record<JoinResult, string>> = {
 /**
  * Step 3: the name and username. Reached with a confirmed email and no finished profile, so also by
  * someone who closed the app half-way through joining, and by a member who joined with an invite,
- * whose first name is filled in.
+ * who keeps the first name they have.
  */
 export default function OnboardingScreen() {
   const { profile, refreshProfile, signOut } = useAuth();
@@ -57,8 +59,14 @@ export default function OnboardingScreen() {
     }
     setBusy(true);
     try {
-      const refusal = REFUSALS[await joinTrayDaye(names)];
+      const result = await joinTrayDaye(names);
+      const refusal = REFUSALS[result];
       if (refusal) setError(refusal);
+      else if (result === 'email_unverified') {
+        // The unfinished account is gone, so this session leads nowhere: back to the email screen.
+        Alert.alert(SIGN_IN_AGAIN_MESSAGE);
+        await signOut();
+      }
       // Joined here or elsewhere, or being deleted: the reload moves the app to the right screen.
       else await refreshProfile();
     } catch {
@@ -77,6 +85,7 @@ export default function OnboardingScreen() {
         testID="first-name-input"
         value={first}
         onChangeText={setFirst}
+        editable={!profile}
         maxLength={NAME_LENGTH}
         autoCapitalize="words"
         autoCorrect={false}

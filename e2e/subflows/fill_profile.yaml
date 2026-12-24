@@ -14,6 +14,5 @@ appId: com.traydaye.app
 - tapOn:
     id: username-input
 - inputText: ${output.username}
-- hideKeyboard
 - tapOn:
     id: join-button

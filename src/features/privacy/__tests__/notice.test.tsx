@@ -8,7 +8,7 @@ jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireA
 
 it('says that every photo is sent to Google’s Gemini, and what happens then', async () => {
   await render(<PrivacyScreen />);
-  expect(screen.getByText(/Every photo you save, private ones included, is sent to Google’s Gemini/)).toBeTruthy();
+  expect(screen.getByText(/Every photo you save, private ones included, is sent to the paid version of Google’s Gemini/)).toBeTruthy();
   expect(screen.getByText(/A photo that fails is deleted\..*deleted after 24 hours/)).toBeTruthy();
   expect(GEMINI_SHORT).toMatch(/sent to Google’s Gemini/);
 });
@@ -18,7 +18,7 @@ it.each([
   ['who can find a member, and by what', /Every member can find you by your name or username, and see your name, username and avatar/],
   ['that San can see names', /San.*can see members’ names/],
   ['where the data is', /stored in Sydney/],
-  ['what is counted, and where', /PostHog.*EU.*random code.*result of a photo’s check/],
+  ['what is counted, and where', /PostHog.*EU.*random code that stands for your account, and one for the tray.*results of checking your private photos are never included/],
   ['that everything carries over', /your account, trays, totals and friends carry over to the released app/],
 ])('says %s', async (_name, text) => {
   await render(<PrivacyScreen />);

@@ -13,6 +13,7 @@ export const INVALID_USERNAME_MESSAGE =
 export const USERNAME_TAKEN_MESSAGE = 'That username is taken. Try another.';
 export const FINDABLE_MESSAGE =
   'Every member can find you by your name or username, and see your picture. San can see your name too.';
+export const SIGN_IN_AGAIN_MESSAGE = 'Your sign-up ran out of time. Enter your email to get a new code.';
 export const DELETE_UNCONFIRMED_MESSAGE =
   "We couldn't confirm that your account was deleted. Try again. If it still doesn't work, sign in again and finish deleting.";
 export const ACCOUNT_DELETING_MESSAGE =

@@ -314,7 +314,7 @@ Reserves each new member's code email before Auth is asked to send it, so an add
 | send_id | uuid | identifies the attempt, so only that attempt can release it after a failed send |
 | reserved_at | timestamptz | |
 
-- **Kept:** one minute, then deleted by the cleanup job. A send that Auth reports as failed is deleted at once, and so is one whose address deletes its account.
+- **Kept:** it stops another email for one minute. The cleanup job, which runs every 15 minutes, then deletes it, so a hash is kept for up to about 16 minutes. A send that Auth reports as failed is deleted at once, and so is one whose address deletes its account.
 
 #### deleted_saves
 Remembers which saves were deleted, so a late copy of a save can't bring its tray back.

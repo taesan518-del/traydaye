@@ -1,6 +1,6 @@
 -- Open sign-up: a confirmed email, a first and last name and a username nobody else has.
 begin;
-select plan(44);
+select plan(46);
 delete from auth.users;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'one@join.example.test', now(), 'authenticated', 'authenticated'),
@@ -56,6 +56,8 @@ select is(pg_temp.join(:'a', '  Mary-Jane ', E'O\u2019Brien   Smith', ' Mina_Lee
 select is((select first_name || '|' || last_name || '|' || username from public.profiles where id = :'a'), 'Mary-Jane|O''Brien Smith|mina_lee9',
   'names are tidied and the username is kept in lower case');
 select is((select count(*)::int from public.analytics_delivery where actor_id = :'a' and event = 'sign_up'), 1, 'with one sign_up event');
+select results_eq(format('select app_version::text, platform::text, delivered_at is null from public.analytics_delivery where actor_id = %L', :'a'), $$values ('1.0.0', 'ios', true)$$,
+  'which names the build and platform and is still to be delivered');
 select is(pg_temp.join(:'a', 'Other', 'Name', 'other_name'), 'already_member', 'joining again changes nothing');
 select is((select username from public.profiles where id = :'a'), 'mina_lee9', 'not even the username');
 select is(pg_temp.join(:'b', 'Zoë', 'Nguyễn', 'MINA_lee9'), 'username_taken', 'a taken username is refused, whatever its case');
@@ -75,9 +77,10 @@ select throws_ok($$update public.profiles set username = 'ivy' where id = '00000
 reset role;
 select is(pg_temp.join(:'d', 'Ivy', 'Tan', 'zoe'), 'username_taken', 'a taken username is refused for them too');
 select is((select username from public.profiles where id = :'d'), null, 'and changes nothing');
-select is(pg_temp.join(:'d', 'Ivy', 'Tan', 'ivy'), 'joined', 'they add their last name and username');
+select is(pg_temp.join(:'d', 'Ivana', 'T4n', 'ivy'), 'invalid_name', 'a last name is still checked');
+select is(pg_temp.join(:'d', 'Ivana', 'Tan', 'ivy'), 'joined', 'they add their last name and username');
 select is((select first_name || ' ' || last_name || ' ' || username || ' ' || friend_code from public.profiles where id = :'d'), 'Ivy Tan ivy DDDD4444',
-  'and keep the rest of their profile');
+  'and keep the first name they had, whatever was sent');
 select is((select count(*)::int from public.analytics_delivery where actor_id = :'d'), 0, 'without a second sign_up');
 
 -- The table itself ---------------------------------------------------------------------------------

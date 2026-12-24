@@ -20,7 +20,6 @@ name: A taken username is refused
     point: 95%,50%
 - eraseText: 25
 - inputText: ${output.free}
-- hideKeyboard
 - tapOn:
     id: join-button
 - extendedWaitUntil:
