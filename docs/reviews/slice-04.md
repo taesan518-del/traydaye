@@ -22,7 +22,21 @@ None of these stopped the work. I picked the safest option for each.
 - **Not built, as you asked:** sharing, feed, hall. Friends can't see each other's logs.
 
 ## Check results · 24 Dec 2026
-RESULTS
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | Pass |
+| `npm test` | Pass (340 tests) |
+| `supabase test db` | Pass (880 tests) |
+| `node e2e/api/join.mjs` | All passed |
+| `node e2e/api/trays.mjs` | All 102 passed |
+| `node e2e/api/migrations.mjs` | All passed, on a database with members, trays and a finished slice 03 member |
+| `maestro test e2e/` | All 11 flows passed in one run, on the final code |
+
+Failures on the way:
+1. **Maestro, first full run: 9 of 11.** `welcome_offer` found the blocker described below. `friends_and_block` looked for Settings while a member's page was still open under Me, which was the script's mistake.
+2. **`trays.mjs`, two runs spoiled by me.** I stopped Auth to test an outage while it was running, then killed it, which left local Storage paused. It passed from a clean start.
+
+The real Gemini check wasn't run again, because nothing in it changed since slice 02b.
 
 ## Rules touched
 2 (RLS on every new table; signed-out people, non-friends and blocked members read nothing they shouldn't), 7 (reports have fixed reasons and no free text), 8 (new migration only), 10 (search built here; nobody becomes friends automatically), 11 (no "add me" link, no extra privacy settings), 12 and 13 (tested on a database with members and trays).
