@@ -45,7 +45,7 @@ select is((select count(*)::int from unnest(array['anon', 'authenticated']) r,
     unnest(array['public.friendships', 'public.blocks', 'public.reports', 'public.report_reasons', 'private.member_limits', 'private.welcome_friend', 'private.reports_to_read']) t,
     unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE']) p where has_table_privilege(r, t, p)), 0, 'no client can read or change any of them directly');
 select is((select count(*)::int from pg_proc p where p.pronamespace = 'private'::regnamespace
-    and p.proname in ('people', 'card', 'hold_pair', 'within_limit', 'is_member', 'is_blocked', 'set_welcome_friend', 'tally_reports')
+    and p.proname in ('people', 'card', 'hold_pair', 'within_limit', 'is_member', 'is_blocked', 'set_welcome_friend', 'tally_reports', 'close_welcome')
     and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE'))), 0, 'or call the private helpers');
 set local role anon;
 select throws_ok('select public.' || x, '42501', null, 'signed out: ' || x) from unnest(array[
@@ -209,7 +209,8 @@ select pg_temp.on(:'c', 'report_member', :'d', ', ''other''');
 select pg_temp.on(:'a', 'unblock_member', :'c');
 select pg_temp.on(:'c', 'block_member', :'a');
 select public.begin_account_deletion(:'c');
-select is(pg_temp.on(:'c', 'unblock_member', :'a') || (select count(*) from public.blocks where blocker_id = :'c'), 'unblocked1', 'an account being deleted changes nothing');
+select pg_temp.on(:'c', 'unblock_member', :'a');
+select is((select count(*)::int from public.blocks where blocker_id = :'c' and blocked_id = :'a'), 1, 'an account being deleted cannot unblock');
 select is(pg_temp.find(:'b', 'omar'), '', 'an account being deleted cannot be found');
 select is(pg_temp.lists(:'b'), 'friends: received: sent:', 'and is in no list');
 select is(pg_temp.on(:'b', x, :'c'), 'not_found', 'or by ' || x) from unnest(array['send_friend_request', 'block_member']) x;

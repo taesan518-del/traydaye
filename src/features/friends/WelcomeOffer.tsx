@@ -14,11 +14,8 @@ export function WelcomeOffer() {
   const [answered, setAnswered] = useState(false);
   if (!san || answered) return null;
 
-  async function answer(id: string, accept: boolean) {
-    const result = await run(accept ? 'yes' : 'no', () => answerWelcome(id, accept));
-    // Taken, even if the reload after it failed.
-    if (result && result !== 'not_found') setAnswered(true);
-  }
+  const answer = (id: string, accept: boolean) =>
+    run(accept ? 'yes' : 'no', () => answerWelcome(id, accept), (result) => setAnswered(result !== 'not_found'));
 
   return (
     <>

@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
 import {
@@ -8,21 +8,14 @@ import {
   cancelRequest,
   fetchPerson,
   removeFriend,
-  reportMember,
   sendRequest,
-  type ReportReason,
 } from '@/features/friends/api';
-import {
-  BLOCK_EXPLAINED,
-  LOAD_FAILED,
-  PERSON_GONE,
-  REPORT_REASONS,
-  REPORTED,
-} from '@/features/friends/messages';
+import { BLOCK_EXPLAINED, LOAD_FAILED, PERSON_GONE } from '@/features/friends/messages';
 import { fullName, PersonCard } from '@/features/friends/PersonCard';
+import { ReportForm } from '@/features/friends/ReportForm';
 import { useAction } from '@/features/friends/useAction';
 import { useLoaded } from '@/features/friends/useLoaded';
-import { Body, Button, ErrorText, Heading, Loading, Screen } from '@/lib/ui';
+import { Body, Button, ErrorText, Loading, Screen } from '@/lib/ui';
 
 /** One member: ask, answer, cancel or remove, and report or block. */
 export default function PersonScreen() {
@@ -30,8 +23,6 @@ export default function PersonScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: person, failed, reload } = useLoaded(useCallback(() => fetchPerson(id), [id]));
   const { run, busy, error } = useAction(reload);
-  const [reporting, setReporting] = useState(false);
-  const [reported, setReported] = useState(false);
 
   if (person === undefined && !failed) return <Loading />;
   if (!person) {
@@ -54,6 +45,10 @@ export default function PersonScreen() {
     />
   );
 
+  const leave = (result: string) => {
+    if (result === 'blocked') router.back();
+  };
+
   function confirmRemove() {
     Alert.alert(`Remove ${person!.first_name}?`, 'You won’t be friends any more. They aren’t told.', [
       { text: 'Cancel', style: 'cancel' },
@@ -64,18 +59,8 @@ export default function PersonScreen() {
   function confirmBlock() {
     Alert.alert(`Block ${fullName(person!)}?`, BLOCK_EXPLAINED, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Yes, block', style: 'destructive', onPress: () => void onBlock() },
+      { text: 'Yes, block', style: 'destructive', onPress: () => void run('block', () => blockMember(id), leave) },
     ]);
-  }
-
-  async function onBlock() {
-    if ((await run('block', () => blockMember(id))) === 'blocked') router.back();
-  }
-
-  async function onReport(reason: ReportReason) {
-    if ((await run(reason, () => reportMember(id, reason))) !== 'reported') return;
-    setReporting(false);
-    setReported(true);
   }
 
   return (
@@ -110,35 +95,7 @@ export default function PersonScreen() {
           />
         </>
       ) : null}
-      {reported ? <Body testID="person-reported">{REPORTED}</Body> : null}
-      {reporting ? (
-        <>
-          <Heading>{`Why are you reporting ${person.first_name}?`}</Heading>
-          {REPORT_REASONS.map(({ reason, label }) => (
-            <Button
-              key={reason}
-              title={label}
-              kind="secondary"
-              testID={`report-${reason}`}
-              busy={busy === reason}
-              disabled={busy !== null}
-              onPress={() => void onReport(reason)}
-            />
-          ))}
-          <Button title="Don’t report" kind="secondary" testID="report-cancel" disabled={busy !== null} onPress={() => setReporting(false)} />
-        </>
-      ) : (
-        <Button
-          title="Report"
-          kind="secondary"
-          testID="person-report"
-          disabled={busy !== null}
-          onPress={() => {
-            setReported(false);
-            setReporting(true);
-          }}
-        />
-      )}
+      <ReportForm person={person} run={run} busy={busy} />
       <Button
         title="Block"
         kind="danger"

@@ -1,5 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { searchMembers, type SearchResult } from '@/features/friends/api';
 import { LOAD_FAILED, NOBODY_FOUND, SEARCH_HINT, SLOW_DOWN } from '@/features/friends/messages';
@@ -16,7 +17,9 @@ export default function FindScreen() {
   const wanted = query.trim();
   const longEnough = wanted.replace(/^@+/, '').length >= 2;
 
-  // Also searches again on coming back, because the person just looked at may now be blocked.
+  const [returns, setReturns] = useState(0);
+
+  // Also searches again on coming back to the screen or the app, because the person just looked at may now be blocked.
   useFocusEffect(
     useCallback(() => {
       if (!longEnough) return;
@@ -26,12 +29,18 @@ export default function FindScreen() {
           .then((result) => active && setAnswer({ query: wanted, result }))
           .catch(() => active && setAnswer({ query: wanted, result: 'failed' }));
       }, PAUSE_MS);
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') setReturns((count) => count + 1);
+      });
       return () => {
         active = false;
+        subscription.remove();
         clearTimeout(timer);
         setAnswer(null);
       };
-    }, [wanted, longEnough]),
+      // `returns` changes each time the app comes back.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [wanted, longEnough, returns]),
   );
 
   // Never show the answer to something else than what is typed.

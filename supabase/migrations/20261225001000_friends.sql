@@ -544,7 +544,12 @@ declare
 begin
   select w.user_id into v_san from private.welcome_friend w;
   if p_accept is null or p_person is distinct from v_san
-     or not private.hold_pair(v_caller, v_san) or private.is_blocked(v_caller, v_san) then
+     or not private.hold_pair(v_caller, v_san) then
+    return 'not_found';
+  end if;
+  -- Looked at again after waiting for the pair: the setting is held, and there is no block.
+  perform 1 from private.welcome_friend w where w.user_id = v_san for share;
+  if not found or private.is_blocked(v_caller, v_san) then
     return 'not_found';
   end if;
   update public.profiles set welcome_answered_at = now() where id = v_caller and welcome_answered_at is null;

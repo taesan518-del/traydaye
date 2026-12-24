@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 
 import HallScreen from '../../../../app/(tabs)/hall';
 import BlockedScreen from '../../../../app/(tabs)/me/blocked';
@@ -80,6 +80,14 @@ describe('Hall welcome', () => {
 
   it('does not ask again when the answer arrived but the reload failed', async () => {
     mocked.fetchWelcome.mockResolvedValueOnce(person('San')).mockRejectedValue(new Error('offline'));
+    mocked.answerWelcome.mockResolvedValue('friends');
+    await render(<HallScreen />);
+    await fireEvent.press(screen.getByTestId('welcome-yes'));
+    expect(screen.queryByTestId('welcome-yes')).toBeNull();
+  });
+
+  it('takes the offer away at once, while the reload is still going', async () => {
+    mocked.fetchWelcome.mockResolvedValueOnce(person('San')).mockReturnValue(new Promise(() => undefined));
     mocked.answerWelcome.mockResolvedValue('friends');
     await render(<HallScreen />);
     await fireEvent.press(screen.getByTestId('welcome-yes'));
@@ -172,6 +180,19 @@ describe('Find members', () => {
     expect(screen.getByText(NOBODY_FOUND)).toBeTruthy();
   });
 
+  it('searches again when the app comes back', async () => {
+    const listen = jest.spyOn(AppState, 'addEventListener');
+    mocked.searchMembers
+      .mockResolvedValueOnce({ status: 'ok', people: [person('Mina')] })
+      .mockResolvedValue({ status: 'ok', people: [] });
+    await render(<FindScreen />);
+    await typing('min');
+    await act(async () => listen.mock.calls.at(-1)?.[1]('active'));
+    expect(screen.queryByText('Mina Lee')).toBeNull();
+    await act(async () => jest.advanceTimersByTime(400));
+    expect(screen.getByText(NOBODY_FOUND)).toBeTruthy();
+  });
+
   it('never shows a late answer to an earlier search', async () => {
     let late: (result: api.SearchResult) => void = () => undefined;
     mocked.searchMembers
@@ -241,7 +262,8 @@ describe('One member', () => {
   });
 
   it('blocks only after asking, then leaves the page', async () => {
-    mocked.fetchPerson.mockResolvedValueOnce(person('Mina')).mockResolvedValue(null);
+    // The page is left at once, without waiting for the reload.
+    mocked.fetchPerson.mockResolvedValueOnce(person('Mina')).mockReturnValue(new Promise(() => undefined));
     mocked.blockMember.mockResolvedValue('blocked');
     await render(<PersonScreen />);
     await fireEvent.press(screen.getByTestId('person-block'));
@@ -300,6 +322,18 @@ describe('One member', () => {
 });
 
 describe('Blocked members', () => {
+  it('reports one without unblocking them', async () => {
+    mocked.fetchBlocked.mockResolvedValue([person('Mina', 'blocked')]);
+    mocked.reportMember.mockResolvedValue('reported');
+    await render(<BlockedScreen />);
+    await fireEvent.press(screen.getByTestId('person-report'));
+    await fireEvent.press(screen.getByTestId('report-harassment'));
+    expect(mocked.reportMember.mock.calls).toEqual([['mina-id', 'harassment']]);
+    expect(mocked.unblockMember).not.toHaveBeenCalled();
+    expect(screen.getByText(REPORTED)).toBeTruthy();
+    expect(screen.getByTestId('unblock-mina')).toBeTruthy();
+  });
+
   it('unblocks one', async () => {
     mocked.fetchBlocked.mockResolvedValueOnce([person('Mina', 'blocked')]).mockResolvedValue([]);
     mocked.unblockMember.mockResolvedValue('unblocked');

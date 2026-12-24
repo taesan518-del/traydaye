@@ -239,3 +239,137 @@ The replacement `join_traydaye` preserves the important verification, account lo
 **Verification limits:** This was a read-only source review. I changed no files, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour, race outcomes and hosted configuration remain unverified. The non-blocking findings are candidates for `docs/before-launch.md`.
 
 Verdict: blockers 0
+
+## Codex review 2 · 24 Dec 2026
+Codex read `ce92d84`, the fixes above, in a read-only sandbox. **Verdict: blockers 0.** The six fixes below came after it and weren't reviewed again, because none was for a blocker.
+
+### Replies
+| # | Finding | Blocker? | Why | What I did |
+|---|---|---|---|---|
+| 1 | The test for an account being deleted could pass with the old bug | No | The rule itself was right | The test now looks in a separate step |
+| 2 | Someone already blocked can only be reported after unblocking them | No | Reporting first works | Report is now next to Unblock in Settings, and leaves the block alone |
+| 3 | Find members keeps old results when the app comes back from the background | No | They had already been seen, and can't be opened | It searches again |
+| 4 | After a yes or a block, the screen waits for a second request | No | The answer was saved | The screen moves on at once |
+| 5 | San's setting could change while an answer waits its turn | No | The setting is made once | The setting is checked again and held |
+| 6 | If Auth is briefly down, the names screen says to start again | No | Needs an outage in those seconds, and nothing is lost | `join` and the photo functions now answer "try again" when Auth can't be reached, and "sign in again" only when it refuses the session |
+
+### Codex's reply, word for word
+Reviewed `ce92d84` against all ten review 1 findings and replies. I reread the entire 678-line friends migration, the changed tests and the relevant screen and authentication code.
+
+#### Blockers
+
+None identified under San’s rule.
+
+I found no new path to another member’s private data, account access or data loss. I also found no convincing deadlock involving `close_welcome` in the normal app flows. Operations on the same pair are serialized before the profile update, and account deletion takes its conflicting Auth lock first.
+
+#### Not blockers
+
+#### 1. The new frozen-account test can pass with the original bug
+
+**File** `supabase/tests/25_friends.test.sql:209–212`
+
+The test calls `unblock_member` and counts the remaining blocks in the same SQL statement. The count can use the statement’s original snapshot, even if the function deleted the block.
+
+Consequently, the previous broken implementation could still produce the expected `unblocked1`. The production fix itself looks correct.
+
+- **Likelihood** — The coverage gap exists on every run. A frozen member attempting to unblock someone is very unlikely among 100 members.
+- **Confidence** — High.
+- **Reproduced** — No. Identified through SQL inspection.
+- **Suggested change** — Execute the unblock separately, then assert in a subsequent statement that the specific block remains. Verify that this test fails against the previous implementation.
+
+#### 2. A member cannot report someone they have already blocked without unblocking them
+
+**Files** `app/(tabs)/me/blocked.tsx:23–34`, `app/(tabs)/me/person/[id].tsx:71–79`, `supabase/migrations/20261225001000_friends.sql:630–658`
+
+Mina blocks Alex after receiving unwanted requests. She subsequently decides to report the harassment. Alex has disappeared from search and the member screen. Settings shows Alex with only an Unblock button.
+
+The database explicitly permits Mina to report Alex while keeping the block. The app provides no route to do so.
+
+This is a meaningful usability gap, although reporting remains available before blocking and after unblocking.
+
+- **Likelihood** — Low among 100 members, but plausible whenever someone needs to block another member.
+- **Confidence** — High.
+- **Reproduced** — No. Traced the available navigation and server permissions.
+- **Suggested change** — Offer Report alongside Unblock in Settings, reusing the existing fixed reasons and submission behaviour. Test that reporting leaves the block intact.
+
+#### 3. Find members still retains stale results when the app returns from the background
+
+**Files** `app/(tabs)/me/find.tsx:19–35`, `src/features/friends/useLoaded.ts:26–37`
+
+Mina searches for Alex and backgrounds the app. Alex blocks Mina. When Mina returns directly to the search screen, the route can have remained focused throughout. The search effect therefore does not run again.
+
+Review 1 finding 2 is fixed for navigation back from the member screen. The foregrounding case remains.
+
+The stale result contains previously visible information. Opening the member still requires a fresh server check.
+
+- **Likelihood** — Low among 100 members. Requires a block or deletion while an existing search is backgrounded.
+- **Confidence** — High.
+- **Reproduced** — No. Compared the search effect with the other screens’ foreground handling.
+- **Suggested change** — Clear and repeat the current search on the app becoming active. Add a test covering background and foreground without a navigation change.
+
+#### 4. A successful welcome answer still waits for a second network request
+
+**Files** `src/features/friends/WelcomeOffer.tsx:17–20`, `src/features/friends/useAction.ts:20–29`
+
+A member taps Add San. The database accepts the answer immediately, but connectivity deteriorates during the subsequent reload.
+
+`run()` awaits that reload before returning the successful answer to `WelcomeOffer`. Until it settles, the answered offer remains visible with disabled controls.
+
+The new test covers a rejected reload. It does not cover a reload that remains outstanding. The same sequencing delays navigation after a successful block.
+
+- **Likelihood** — Low to moderate among 100 members using mobile connections.
+- **Confidence** — High in the sequencing, medium in the duration members would experience.
+- **Reproduced** — No. Traced the promises and state changes.
+- **Suggested change** — Apply acknowledged success immediately, then refresh separately. Test with a successful answer followed by an unresolved reload.
+
+#### 5. The welcome setting is checked before waiting for the pair lock
+
+**File** `supabase/migrations/20261225001000_friends.sql:545–550`
+
+The server reads the configured welcome account, then waits for the pair lock. If San changes the setting during that wait, the function can still accept the previously configured account.
+
+The new ID argument correctly prevents adding a different person from the one displayed. The remaining issue is that the old account can still be accepted after the setting changes.
+
+- **Likelihood** — Extremely low among 100 members. Requires a configuration change during a competing operation.
+- **Confidence** — High.
+- **Reproduced** — No. Traced the transaction ordering.
+- **Suggested change** — After acquiring the pair lock, verify the setting again under an appropriate row lock. Put the blocked check in its own subsequent statement for clarity. Add a two-session test that changes the setting during the wait.
+
+#### 6. A temporary Auth failure can now be presented as an expired sign-up
+
+**Files** `supabase/functions/_shared/http.ts:33–38`, `supabase/functions/join/index.ts:62–64`, `src/features/auth/api.ts:80–84`, `app/onboarding.tsx:65–68`
+
+Supabase Auth temporarily fails while verifying a valid member’s token. `callerFrom` converts every returned Auth error into `null`. The join function responds with 401, which the new client code interprets as an expired sign-up and attempts to sign the member out.
+
+The original expired-account case is fixed. The new client test distinguishes a phone-side network error from a 401, but it cannot distinguish a server-side Auth outage that has already been converted into a 401.
+
+- **Likelihood** — Very low among 100 members, unless an Auth outage coincides with joining.
+- **Confidence** — High in the error-handling path, medium in its frequency.
+- **Reproduced** — No. Traced the Edge Function and client together.
+- **Suggested change** — Distinguish invalid credentials from temporary Auth service failures in the Edge Function. Return a retryable server error for the latter and test both paths.
+
+#### Review 1 fixes
+
+| # | Finding | Review 2 assessment |
+|---|---|---|
+| 1 | Reverse blocking reveals a hidden member | Fixed |
+| 2 | Stale search after blocking | Fixed for navigation back. Foreground case remains |
+| 3 | Welcome bypass after unblocking | Fixed for the configured welcome account |
+| 4 | Welcome adds the wrong account | Fixed for the displayed identity. Configuration race remains |
+| 5 | Frozen account can unblock | Production fix looks correct. Regression test is ineffective |
+| 6 | Answered welcome remains actionable | Fixed after reload settles. Delayed reload remains |
+| 7 | Don’t report remains enabled | Fixed |
+| 8 | Blocking exception missing from notice | Fixed |
+| 9 | Upgrade test lacks completed members | Fixed |
+| 10 | Expired onboarding session | Fixed for genuine 401s. Temporary Auth errors remain ambiguous |
+
+#### Locking and test review
+
+- **Block and report:** The separate post-lock SQL statements address the stale-snapshot problem identified during the fixes.
+- **Welcome:** `private.is_blocked` is a volatile SQL function, unlike the direct `EXISTS` subqueries previously used by block and report. I found no demonstrated equivalent stale-block failure here. The existing two-session San-blocks-then-Yes test provides useful coverage.
+- **Deadlocks:** I found no new conflicting lock order between ordinary friendship removal, blocking, answering the welcome offer and account deletion.
+- **Tests:** The changed mutual-block expectations reflect the intended behaviour change. The migration preservation checks are stronger, and the default-outfit assertion has been restored. I found no other weakening of retained behaviour. The new `close_welcome` helper is also missing from the private-helper permission assertion at `supabase/tests/25_friends.test.sql:47–49`, although its public execution privilege is explicitly revoked in the migration.
+
+**Verification limits** — This was a read-only source review. I changed nothing, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour and concurrency outcomes remain unverified.
+
+Verdict: blockers 0
