@@ -1,6 +1,6 @@
 -- Retake: the new photo takes over the entry whose photo was deleted, and gets a full check itself.
 begin;
-select plan(59);
+select plan(77);
 delete from auth.users;
 set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
@@ -156,5 +156,53 @@ update public.trays set created_at = now() - interval '3 minutes' where id = (se
 select is(pg_temp.reserve(91, id) ->> 'status', 'reserved', 'but starts again after one that died') from stuck;
 select is((select retake_of from public.trays where save_key = pg_temp.key(91)), id, 'for the same entry') from stuck;
 select throws_ok($$update public.trays set retake_of = gen_random_uuid() where status = 'private'$$, '23514', null, 'a saved tray is never a pending retake');
+
+-- Deleting by an ID from before a retake (Codex review 5, finding 3) ------------------------------------
+create function pg_temp.left(p_tray uuid) returns text[] language sql as $$
+  select coalesce(array_agg(split_part(split_part(f, '/', 2), '.', 1) order by f), '{}') from public.entry_leftovers('00000000-0000-0000-0000-0000000000a1', p_tray) f $$;
+create temp table v1 as select pg_temp.blocked(40) as id;
+create temp table v2 as select pg_temp.save(41, id) as id from v1;
+select public.settle_trays();
+select is(pg_temp.row_of(id), null, 'the first version is gone from the database') from v1;
+create temp table total_before as select (pg_temp.mine() ->> 'total')::int as n;
+select is(public.begin_tray_deletion(:'b', id), null, 'another member cannot delete the entry by its old ID') from v1;
+select is(public.begin_tray_deletion(:'a', v1.id), :'a' || '/' || v2.id || '.jpg', 'its owner can: the new photo is the one to remove') from v1, v2;
+select is((pg_temp.mine() ->> 'total')::int, n - 1, 'and the entry leaves the log at once') from total_before;
+select is(pg_temp.left(v1.id), array[v2.id::text], 'the deletion is not over while that photo is stored') from v1, v2;
+select is((select count(*)::int from public.entry_leftovers(:'b', id)), 0, 'which nobody else can ask about') from v1;
+select pg_temp.remove(id) from v2;
+select public.settle_trays();
+select is(pg_temp.left(id), '{}', 'then it is') from v1;
+select is(public.begin_tray_deletion(:'a', id), null, 'doing it again is harmless') from v1;
+
+-- Retaken twice, with the photo in the middle not yet removed
+create temp table w1 as select pg_temp.blocked(42) as id;
+create temp table w2 as select pg_temp.save(43, id) as id from w1;
+select pg_temp.check_as(id, 'unsafe', '{face}') from w2;
+create temp table w3 as select pg_temp.save(44, id) as id from w2;
+select results_eq('select old_id, new_id from private.replaced_trays where new_id = (select id from w3) order by old_id',
+  'select x.id, (select id from w3) from (select id from w1 union all select id from w2) x order by x.id', 'every old ID leads to the newest version');
+select is(public.begin_tray_deletion(:'a', w1.id), :'a' || '/' || w3.id || '.jpg', 'the first ID deletes the third version') from w1, w3;
+select public.settle_trays();
+select is(pg_temp.left(w1.id), (select array_agg(i order by i) from unnest(array[w2.id::text, w3.id::text]) i), 'and waits for the photos of both') from w1, w2, w3;
+select pg_temp.remove(id) from w3;
+select public.settle_trays();
+select is(pg_temp.left(w1.id), array[w2.id::text], 'one at a time') from w1, w2;
+select is(pg_temp.left(w3.id), array[w2.id::text], 'whichever ID was used') from w3, w2;
+select pg_temp.remove(id) from w2;
+select public.settle_trays();
+select is(pg_temp.left(id), '{}', 'until none is left') from w1;
+
+-- Not while the new photo is being sent
+create temp table x1 as select pg_temp.blocked(45) as id;
+create temp table x2 as select pg_temp.save(46, id) as id from x1;
+select public.claim_check(claim), public.start_send(claim) from public.privacy_checks where tray_id = (select id from x2);
+select throws_ok(format('select public.begin_tray_deletion(%L, %L)', :'a', id), '55006', null, 'an old ID waits for the new photo to be out of transit') from x1;
+
+-- Whether trying again could work (finding 5)
+create temp table y as select pg_temp.blocked(47) as id;
+select ok(public.is_retakeable(:'a', id), 'an entry with a deleted photo can be retaken') from y;
+select ok(not public.is_retakeable(:'b', id), 'by its owner only') from y;
+select ok(not public.is_retakeable(:'a', id), 'and not once it has been') from w1;
 select * from finish();
 rollback;

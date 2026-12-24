@@ -1,6 +1,6 @@
 import { encodeBase64 } from 'jsr:@std/encoding@1/base64';
 
-import { checkPhoto, DEFAULT_MODEL, GEMINI_URL, type Verdict } from '../_shared/gemini.ts';
+import { checkPhoto, countdown, DEFAULT_MODEL, GEMINI_URL, type Verdict } from '../_shared/gemini.ts';
 import { admin, json, logFailure, readBody, url } from '../_shared/http.ts';
 import { photos, removePhotos, settle } from '../_shared/photos.ts';
 
@@ -24,25 +24,30 @@ const failed = (code: string): Verdict => ({ result: 'error', reasons: [], code 
 
 /**
  * Sends the photo to Gemini, unless its tray or account is being deleted or its time is up.
- * start_send says how long is left, and deletion can't begin until end_send or that time, so no
- * photo is sent once its deletion has begun.
+ * start_send says how long is left, and deletion can't begin until end_send, or five seconds after
+ * that time. The request is ready before asking, and the time is read again as it is sent.
  */
 async function send(claim: string, photo: string): Promise<Verdict> {
-  const asked = performance.now();
-  const { data: left, error } = await admin.rpc('start_send', { p_claim: claim });
-  if (error) {
-    logFailure('start_send', error);
-    return failed('not_sent');
-  }
-  if (typeof left !== 'number') return failed('not_sent');
-  // Counted from before the question, so it is never later than the database's own deadline.
-  const timeoutMs = Math.min(12_000, Math.floor(left - (performance.now() - asked)));
+  let started = false;
   try {
-    if (timeoutMs < 500) return failed('not_sent');
-    return await checkPhoto(photo, { key: Deno.env.get('GEMINI_API_KEY'), model, url: geminiUrl, timeoutMs });
+    return await checkPhoto(photo, {
+      key: Deno.env.get('GEMINI_API_KEY'),
+      model,
+      url: geminiUrl,
+      mayStart: async () => {
+        started = true;
+        // Counted from before the question, so it is never later than the database's own deadline.
+        const sinceAsking = countdown(0);
+        const { data: left, error } = await admin.rpc('start_send', { p_claim: claim });
+        if (error) logFailure('start_send', error);
+        return !error && typeof left === 'number' ? () => left + sinceAsking() : null;
+      },
+    });
   } finally {
-    const { error: endError } = await admin.rpc('end_send', { p_claim: claim });
-    if (endError) logFailure('end_send', endError);
+    if (started) {
+      const { error: endError } = await admin.rpc('end_send', { p_claim: claim });
+      if (endError) logFailure('end_send', endError);
+    }
   }
 }
 

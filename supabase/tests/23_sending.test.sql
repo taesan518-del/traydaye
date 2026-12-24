@@ -1,7 +1,7 @@
 -- Codex reviews 3 and 4: deletion can't begin while a photo may be on its way to Gemini, and no photo
 -- is sent once it has begun.
 begin;
-select plan(30);
+select plan(31);
 delete from auth.users;
 set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
@@ -39,6 +39,7 @@ select ok(not public.tray_exists(id), 'and its deletion is confirmed at once') f
 create temp table during as select pg_temp.claimed() as id;
 create temp table sent as select pg_temp.send(id) as ms from during;
 select ok(ms between 13000 and 15000, 'a live photo may be sent, for what is left of its 15 seconds') from sent;
+select is(c.sending_until, private.check_deadline(c.started_at, t.check_cutoff_at) + interval '5 seconds', 'and deletion is held off for five seconds more, in case the worker was paused') from public.privacy_checks c join public.trays t on t.id = c.tray_id join during on during.id = t.id;
 select is(pg_temp.send(id), null, 'once') from during;
 -- From here the go-ahead may still be on its way back to privacy-check, so the photo may yet be sent.
 select throws_ok(format('select public.begin_tray_deletion(%L, %L)', :'a', id), '55006', null, 'its deletion cannot begin meanwhile') from during;

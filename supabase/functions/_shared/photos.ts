@@ -27,7 +27,7 @@ export async function settle(): Promise<void> {
  * may be on its way to Gemini, so this asks again for a little longer than that can last.
  */
 export async function beginDeletion<T>(step: () => PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
-  const until = Date.now() + 18_000;
+  const until = Date.now() + 24_000;
   for (;;) {
     const { data, error } = await step();
     if (!error) return data;

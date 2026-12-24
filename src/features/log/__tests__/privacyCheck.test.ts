@@ -1,4 +1,4 @@
-import { checkPhoto, DEFAULT_MODEL, GEMINI_URL, geminiRequest, readReply, REASONS, repeatsField } from '../../../../supabase/functions/_shared/gemini';
+import { checkPhoto, countdown, DEFAULT_MODEL, GEMINI_URL, geminiRequest, readReply, REASONS, repeatsField } from '../../../../supabase/functions/_shared/gemini';
 
 // Gemini is always made up here. No test sends anything to Google.
 
@@ -80,6 +80,121 @@ it.each<[string, unknown]>([
   expect(readReply(body)).toMatchObject({ result: 'error', reasons: [] });
 });
 
+const rating = { category: 'HARM_CATEGORY_HARASSMENT', probability: 'NEGLIGIBLE' };
+it.each<[string, object]>([
+  ['a rating with a block reason', { safetyRatings: [{ blockReason: 'SAFETY' }] }],
+  ['a full rating with a block reason as well', { safetyRatings: [{ ...rating, blockReason: 'SAFETY' }] }],
+  ['a rating with a message', { safetyRatings: [{ ...rating, blocked: false, blockReasonMessage: 'Prompt blocked' }] }],
+  ['an empty rating', { safetyRatings: [{}] }],
+  ['a rating with no category', { safetyRatings: [{ probability: 'LOW' }] }],
+  ['a rating with no probability', { safetyRatings: [{ category: rating.category }] }],
+  ['a rating of the wrong type', { safetyRatings: [{ ...rating, probability: 1 }] }],
+  ['a high rating', { safetyRatings: [{ ...rating, probability: 'HIGH' }] }],
+  ['a severe rating', { safetyRatings: [{ ...rating, severity: 'HARM_SEVERITY_HIGH' }] }],
+  ['a score that is not a number', { safetyRatings: [{ ...rating, probabilityScore: { blocked: true } }] }],
+  ['a rating that is blocked', { safetyRatings: [{ ...rating, blocked: true }] }],
+  ['a rating that says neither', { safetyRatings: [{ ...rating, blocked: null }] }],
+  ['two ratings for one category', { safetyRatings: [rating, { ...rating, probability: 'LOW' }] }],
+  ['a rating that is a list', { safetyRatings: [[]] }],
+])('never passes a photo with %s, on the answer or the prompt', async (_name, extra) => {
+  for (const body of [reply(clear, extra), { ...reply(clear), promptFeedback: extra }]) {
+    await expect(checkPhoto('p', { key: 'k', fetcher: answering(body) })).resolves.toEqual({ result: 'error', reasons: [], code: 'bad_reply' });
+  }
+});
+
+it.each<[string, object]>([
+  ['usage that says blocked', { usageMetadata: { blockReason: 'SAFETY' } }],
+  ['usage with words for a number', { usageMetadata: { totalTokenCount: 'blocked' } }],
+  ['usage details that say more', { usageMetadata: { promptTokensDetails: [{ modality: 'TEXT', blocked: true }] } }],
+  ['a version that is not a name', { modelVersion: 'Blocked for safety' }],
+  ['a version that is an object', { modelVersion: { blocked: true } }],
+  ['an ID that is an object', { responseId: { blocked: true } }],
+  ['a status message', { modelStatus: { message: 'unavailable' } }],
+])('never passes a photo with %s', async (_name, extra) => {
+  await expect(checkPhoto('p', { key: 'k', fetcher: answering({ ...reply(clear), ...extra }) })).resolves.toMatchObject({ result: 'error' });
+});
+
+it('passes the replies Google really sends', async () => {
+  // The shape of real replies on 24 December 2026, and of one with ratings.
+  const text = JSON.stringify(clear);
+  const real = {
+    candidates: [{ content: { parts: [{ text, thoughtSignature: 'x' }], role: 'model' }, finishReason: 'STOP', index: 0 }],
+    usageMetadata: {
+      promptTokenCount: 1429, candidatesTokenCount: 35, totalTokenCount: 1464, thoughtsTokenCount: 5,
+      promptTokensDetails: [{ modality: 'TEXT', tokenCount: 365 }, { modality: 'IMAGE', tokenCount: 1064 }], serviceTier: 'standard',
+    },
+    modelVersion: 'gemini-3.5-flash-lite',
+    responseId: 'aB3_-xyz',
+  };
+  const rated = reply(clear, { safetyRatings: [rating, { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', probability: 'LOW', blocked: false, probabilityScore: 0.1 }] });
+  for (const body of [real, rated]) {
+    await expect(checkPhoto('p', { key: 'k', fetcher: answering(body) })).resolves.toEqual({ result: 'safe', reasons: [] });
+  }
+});
+
+describe('sending only while it is allowed', () => {
+  const real = { now: Date.now, steady: performance.now.bind(performance) };
+  let wall = 0;
+  let steady = 0;
+  beforeEach(() => {
+    wall = 0;
+    steady = 0;
+    Date.now = () => real.now() + wall;
+    performance.now = () => real.steady() + steady;
+  });
+  afterEach(() => {
+    Date.now = real.now;
+    performance.now = real.steady;
+    jest.restoreAllMocks();
+  });
+
+  it('is ready to send before it asks, and asks once', async () => {
+    const order: string[] = [];
+    const fetcher = jest.fn(async () => { order.push('sent'); throw new Error('stop'); });
+    const stringify = jest.spyOn(JSON, 'stringify').mockImplementationOnce(() => { order.push('ready'); return '{}'; });
+    await checkPhoto('p', { key: 'k', fetcher, mayStart: async () => { order.push('asked'); return countdown(5000); } });
+    stringify.mockRestore();
+    expect(order).toEqual(['ready', 'asked', 'sent']);
+  });
+
+  it('sends nothing when told not to, or without enough time', async () => {
+    const fetcher = answering(reply(clear));
+    await expect(checkPhoto('p', { key: 'k', fetcher, mayStart: async () => null })).resolves.toMatchObject({ code: 'not_sent' });
+    await expect(checkPhoto('p', { key: 'k', fetcher, mayStart: async () => countdown(499) })).resolves.toMatchObject({ code: 'not_sent' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(['wall', 'steady'])('sends nothing if the worker was paused after the go-ahead (%s clock)', async (clock) => {
+    const fetcher = answering(reply(clear));
+    const mayStart = async () => {
+      const left = countdown(600);
+      if (clock === 'wall') wall += 1800;
+      else steady += 1800;
+      return left;
+    };
+    await expect(checkPhoto('p', { key: 'k', fetcher, mayStart })).resolves.toMatchObject({ code: 'not_sent' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing if the worker was paused while setting its timer', async () => {
+    const fetcher = answering(reply(clear));
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    jest.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      wall += 1800;
+      return timeout(ms);
+    });
+    await expect(checkPhoto('p', { key: 'k', fetcher, mayStart: async () => countdown(600) })).resolves.toMatchObject({ code: 'not_sent' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('gives the request no more than the time left', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    await checkPhoto('p', { key: 'k', fetcher: answering(reply(clear)), mayStart: async () => { const left = countdown(6000); wall += 2000; return left; } });
+    expect(timeout.mock.calls[0]?.[0]).toBeLessThanOrEqual(4000);
+    expect(timeout.mock.calls[0]?.[0]).toBeGreaterThan(3500);
+  });
+});
+
 it('sends the photo and the fixed prompt to Google, and nothing about the member', async () => {
   const fetcher = answering(reply(clear));
   await expect(checkPhoto('cGhvdG8=', { key: 'k', fetcher })).resolves.toEqual({ result: 'safe', reasons: [] });
@@ -115,7 +230,7 @@ it('leaves the photo unchecked when Google refuses, fails or takes too long', as
       }
     }, 5);
   }));
-  await expect(checkPhoto('p', { key: 'k', fetcher: slow as unknown as typeof fetch, timeoutMs: 20 })).resolves.toMatchObject({ code: 'no_answer' });
+  await expect(checkPhoto('p', { key: 'k', fetcher: slow as unknown as typeof fetch, mayStart: async () => countdown(520) })).resolves.toMatchObject({ code: 'no_answer' });
 });
 
 it('never passes a photo on a reply that contradicts itself before it is read', async () => {

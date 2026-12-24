@@ -85,47 +85,66 @@ export function repeatsField(text: string): boolean {
   return false;
 }
 
-const hasOnly = (value: Record<string, unknown>, fields: string[]) =>
-  Object.keys(value).every((field) => fields.includes(field));
+// The exact shape of a plain answer, at every level. A refusal, a warning, a value of the wrong
+// kind or anything new to us leaves the photo unchecked. If Google adds a field, checks fail with
+// `bad_reply` in the function's log until it is reviewed and listed here.
+type Test = (value: unknown) => boolean;
 
-/** Whether Google's own ratings are unreadable, or say that something was blocked. */
-function isBlocked({ safetyRatings }: Record<string, unknown>): boolean {
-  if (safetyRatings === undefined) return false;
-  return !Array.isArray(safetyRatings)
-    || safetyRatings.some((rating) => !isObject(rating) || ('blocked' in rating && rating.blocked !== false));
-}
+const matches = (pattern: RegExp): Test => (value) => typeof value === 'string' && pattern.test(value);
+const isNumber: Test = (value) => typeof value === 'number' && Number.isFinite(value);
+const isCount: Test = (value) => Number.isInteger(value) && (value as number) >= 0;
+const isText: Test = (value) => typeof value === 'string';
+const listOf = (test: Test): Test => (value) => Array.isArray(value) && value.every(test);
+/** Every field is listed and valid, and every one named in `needed` is there. */
+const shaped = (tests: Record<string, Test>, needed: string[] = []): Test => (value) =>
+  isObject(value)
+  && Object.entries(value).every(([field, item]) => Object.hasOwn(tests, field) && tests[field]!(item))
+  && needed.every((field) => Object.hasOwn(value, field));
 
-// The only fields a plain answer has. A refusal, a warning or anything new to us leaves the photo
-// unchecked. If Google adds a field, checks fail with `bad_reply` in the function's log until it
-// is reviewed and listed here.
-const REPLY_FIELDS = ['candidates', 'promptFeedback', 'usageMetadata', 'modelVersion', 'modelStatus', 'responseId'];
-const CANDIDATE_FIELDS = ['content', 'finishReason', 'index', 'safetyRatings', 'tokenCount', 'avgLogprobs'];
-const PART_FIELDS = ['text', 'thought', 'thoughtSignature'];
+// Google leaves out `blocked` when it is false. A rating that isn't low counts as a warning.
+const isCalmRating = shaped({
+  category: matches(/^HARM_CATEGORY_[A-Z_]+$/),
+  probability: matches(/^(NEGLIGIBLE|LOW)$/),
+  probabilityScore: isNumber,
+  severity: matches(/^HARM_SEVERITY_(NEGLIGIBLE|LOW)$/),
+  severityScore: isNumber,
+  blocked: (value) => value === false,
+}, ['category', 'probability']);
+const areCalmRatings: Test = (value) =>
+  listOf(isCalmRating)(value) && new Set((value as { category: string }[]).map(({ category }) => category)).size === (value as unknown[]).length;
+
+const isWord = matches(/^[A-Za-z_]{1,40}$/);
+const perKind = listOf(shaped({ modality: matches(/^[A-Z_]+$/), tokenCount: isCount }, ['modality']));
+const isUsage = shaped({
+  promptTokenCount: isCount, candidatesTokenCount: isCount, totalTokenCount: isCount, thoughtsTokenCount: isCount,
+  cachedContentTokenCount: isCount, toolUsePromptTokenCount: isCount,
+  promptTokensDetails: perKind, candidatesTokensDetails: perKind, cacheTokensDetails: perKind, toolUsePromptTokensDetails: perKind,
+  serviceTier: isWord, trafficType: isWord,
+});
+const isPart = shaped({ text: isText, thought: (value) => typeof value === 'boolean', thoughtSignature: isText }, ['text']);
+const isCandidate = shaped({
+  content: shaped({ role: (value) => value === 'model', parts: listOf(isPart) }, ['parts']),
+  finishReason: (value) => value === 'STOP',
+  index: (value) => value === 0,
+  safetyRatings: areCalmRatings,
+  tokenCount: isCount,
+  avgLogprobs: isNumber,
+}, ['content', 'finishReason']);
+const isReply = shaped({
+  candidates: (value) => listOf(isCandidate)(value) && (value as unknown[]).length === 1,
+  promptFeedback: shaped({ safetyRatings: areCalmRatings }),
+  usageMetadata: isUsage,
+  modelVersion: matches(/^[a-z0-9./-]{1,100}$/),
+  responseId: matches(/^[A-Za-z0-9_-]{1,100}$/),
+}, ['candidates']);
+
+type Reply = { candidates: [{ content: { parts: { text: string; thought?: boolean }[] } }] };
 
 /** Only a finished answer with every field present, and nothing else, counts. */
 export function readReply(reply: unknown): Verdict {
-  if (!isObject(reply) || !hasOnly(reply, REPLY_FIELDS)) return unclear('bad_reply');
-  if (reply.promptFeedback !== undefined) {
-    if (!isObject(reply.promptFeedback)) return unclear('bad_reply');
-    if (!hasOnly(reply.promptFeedback, ['safetyRatings']) || isBlocked(reply.promptFeedback)) return unclear('refused');
-  }
-  const candidates = reply.candidates;
-  if (!Array.isArray(candidates) || candidates.length !== 1 || !isObject(candidates[0])) return unclear('bad_reply');
-  const { finishReason, content } = candidates[0];
-  if (finishReason !== 'STOP') return unclear('unfinished');
-  if (!hasOnly(candidates[0], CANDIDATE_FIELDS)) return unclear('bad_reply');
-  if (isBlocked(candidates[0])) return unclear('refused');
-  if (!isObject(content) || !hasOnly(content, ['role', 'parts']) || !Array.isArray(content.parts)) return unclear('bad_reply');
-  if (content.role !== undefined && content.role !== 'model') return unclear('bad_reply');
-  const parts: unknown[] = content.parts;
-  let text = '';
-  for (const part of parts) {
-    if (!isObject(part) || typeof part.text !== 'string') return unclear('bad_reply');
-    if (!hasOnly(part, PART_FIELDS)) return unclear('bad_reply');
-    if (part.thought !== undefined && typeof part.thought !== 'boolean') return unclear('bad_reply');
-    if (part.thoughtSignature !== undefined && typeof part.thoughtSignature !== 'string') return unclear('bad_reply');
-    if (part.thought !== true) text += part.text;
-  }
+  if (!isReply(reply)) return unclear('bad_reply');
+  const { parts } = (reply as Reply).candidates[0].content;
+  const text = parts.filter((part) => part.thought !== true).map((part) => part.text).join('');
   let answer: unknown;
   try {
     answer = JSON.parse(text);
@@ -141,24 +160,51 @@ export function readReply(reply: unknown): Verdict {
   return fields.can_assess === true ? { result: 'safe', reasons: [] } : unclear('cannot_assess');
 }
 
+/** How many milliseconds are left. */
+export type Countdown = () => number;
+
+const LONGEST_MS = 12_000;
+// Less than this isn't worth starting.
+const SHORTEST_MS = 500;
+
+/**
+ * Counts down from `ms`, starting when this is called. It uses the clock that ran further: one of
+ * them can stand still while the machine is paused.
+ */
+export function countdown(ms: number): Countdown {
+  const wall = Date.now();
+  const steady = performance.now();
+  return () => ms - Math.max(Date.now() - wall, performance.now() - steady);
+}
+
 export type CheckOptions = {
   key: string | undefined;
   model?: string;
   url?: string;
-  timeoutMs?: number;
+  /** Asked once everything is ready, just before the photo is sent. Null: don't send it. */
+  mayStart?: () => Promise<Countdown | null>;
   fetcher?: typeof fetch;
 };
 
 /** Never throws, and never answers safe unless Gemini clearly did. */
 export async function checkPhoto(photoBase64: string, options: CheckOptions): Promise<Verdict> {
-  const { key, model = DEFAULT_MODEL, url = GEMINI_URL, timeoutMs = 12_000, fetcher = fetch } = options;
+  const { key, model = DEFAULT_MODEL, url = GEMINI_URL, mayStart, fetcher = fetch } = options;
   if (!key) return unclear('no_key');
   try {
-    const response = await fetcher(`${url}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    const address = `${url}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const body = JSON.stringify(geminiRequest(photoBase64));
+    const left = mayStart ? await mayStart() : countdown(LONGEST_MS);
+    if (!left) return unclear('not_sent');
+    // The timer comes first and the time is read again after it, right before sending. However long
+    // this worker is paused, and wherever, either there is time left or the photo isn't sent: a
+    // pause after the last look finds the timer already due when the connection is made.
+    const signal = AbortSignal.timeout(Math.min(LONGEST_MS, Math.max(0, Math.floor(left()))));
+    if (left() < SHORTEST_MS || signal.aborted) return unclear('not_sent');
+    const response = await fetcher(address, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(geminiRequest(photoBase64)),
-      signal: AbortSignal.timeout(timeoutMs),
+      body,
+      signal,
     });
     if (!response.ok) {
       await response.body?.cancel();

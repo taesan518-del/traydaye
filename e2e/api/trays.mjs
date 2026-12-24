@@ -338,8 +338,17 @@ try {
   const lost = await save(f, { save_key: retake_key, retake_of: bad });
   check('repeating the retake finds it saved', lost.data.status === 'saved' && lost.data.tray_id === retaken && (await total(f)) === 2, lost);
   check('retaking the replaced entry again is refused', (await save(f, { retake_of: bad })).data.status === 'not_retakeable');
-  await fn('delete-tray', f.token, { tray_id: retaken });
-  check('the entry can still be deleted', (await total(f)) === 1 && stored(f.id) === 1);
+  await fn('delete-tray', c.token, { tray_id: bad });
+  check('another member cannot delete the entry by its old ID', (await total(f)) === 2 && stored(f.id) === 2);
+  // As a second phone would, with the entry still open from before the retake.
+  const stale = await fn('delete-tray', f.token, { tray_id: bad });
+  check('its owner can, and the new photo goes too', stale.data.status === 'deleted' && (await total(f)) === 1 && stored(f.id) === 1 && files(f.id) === 1, stale);
+  const twin = await checked({ face: true });
+  await until(() => state(twin) === 'blocked unsafe');
+  const pair = await Promise.all([save(f, { retake_of: twin }), save(f, { retake_of: twin })]);
+  check('two phones retaking one entry at once: one is saved, the other is told', pair.map((r) => r.data.status).sort().join() === 'not_retakeable,saved', pair);
+  check('and the entry has one photo', (await total(f)) === 2 && (await until(() => stored(f.id) === 2)), stored(f.id));
+  await fn('delete-tray', f.token, { tray_id: twin });
   const second_bad = await checked({ screen: true });
   check('and a photo that fails again can be told apart', await until(() => state(second_bad) === 'blocked unsafe' && stored(f.id) === 1), state(second_bad));
 

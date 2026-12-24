@@ -91,6 +91,7 @@ Deno.serve(async (req) => {
     const trayId = reserved.tray_id;
     const path = `${caller.id}/${trayId}.jpg`;
     let saved = false;
+    let gone = false;
     try {
       if (await storePhoto(path, photo)) {
         const finished = await admin.rpc('finish_tray', {
@@ -107,9 +108,18 @@ Deno.serve(async (req) => {
         // lost. Only a tray that is really abandoned loses its photo.
         const { data: abandoned, error: abandonError } = await admin.rpc('abandon_tray', { p_tray_id: trayId });
         if (abandonError) logFailure('abandon_tray', abandonError);
-        else if (abandoned === true && (await removePhotos([path]))) await settle();
+        else if (abandoned === true) {
+          if (await removePhotos([path])) await settle();
+          if (retakeOf) {
+            // Deleted, or retaken on another phone, during the upload: trying again can't work.
+            const { data: open, error: openError } = await admin.rpc('is_retakeable', { p_user_id: caller.id, p_tray_id: retakeOf });
+            if (openError) logFailure('is_retakeable', openError);
+            gone = open === false;
+          }
+        }
       }
     }
+    if (gone) return json(200, { status: 'not_retakeable' });
     if (!saved) return json(500, { error: 'server_error' });
     return json(200, { status: 'saved', tray_id: trayId });
   } catch (error) {

@@ -72,6 +72,20 @@ it('reads a real camera-style photo, and leaves other kinds to the full decoder'
   expect(readsToEnd(progressive)).toBeNull();
 });
 
+it('refuses tables of a kind that does not exist', () => {
+  const table = Buffer.from(good).indexOf(Buffer.from([0xff, 0xdb])) + 4;
+  // Codex's example: precision 2, with the values and the length to match.
+  const wide = glue(good.subarray(0, table), Uint8Array.from([0x20]), good.subarray(table + 1, table + 65), new Uint8Array(64).fill(1), good.subarray(table + 65));
+  const length = good[table - 2]! * 256 + good[table - 1]! + 64;
+  wide.set([length >> 8, length & 255], table - 2);
+  const numbered = Uint8Array.from(good);
+  numbered[table] = 0x05;
+  for (const photo of [wide, numbered]) {
+    expect(readsToEnd(photo)).toBe(false);
+    expect(isDisplayablePhoto(photo)).toBe(false);
+  }
+});
+
 it('refuses damage around the picture data, by itself or with the full decoder', () => {
   const at = scan - (good[scan - 11] === 0xda ? 12 : 14);
   expect([good[at], good[at + 1]]).toEqual([0xff, 0xda]);

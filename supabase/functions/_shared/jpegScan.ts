@@ -39,31 +39,37 @@ export function readsToEnd(jpeg: Uint8Array): boolean | null {
 
   for (let at = 2; at < jpeg.length; ) {
     while (u8(at + 1) === 0xff) at += 1;
+    if (u8(at) !== 0xff) return false;
     const marker = u8(at + 1);
     const end = at + 2 + u16(at + 2);
     let p = at + 4;
     if (marker === 0xdb) {
       while (p < end) {
+        const precision = u8(p) >> 4;
+        // Only two precisions and four tables exist.
+        if (precision > 1 || (u8(p) & 15) > 3) return false;
         quants.add(u8(p) & 15);
-        p += u8(p) >> 4 ? 129 : 65;
+        p += precision ? 129 : 65;
       }
       if (p !== end) return false;
     } else if (marker === 0xc4) {
       while (p < end) {
         const counts = jpeg.subarray(p + 1, p + 17);
         const total = counts.reduce((sum, count) => sum + count, 0);
-        if (p + 17 + total > end) return false;
+        if (p + 17 + total > end || u8(p) >> 4 > 1 || (u8(p) & 15) > 3) return false;
         const table = huffmanTable(counts, jpeg.subarray(p + 17, p + 17 + total));
         if (!table) return false;
         (u8(p) >> 4 ? ac : dc)[u8(p) & 15] = table;
         p += 17 + total;
       }
     } else if (marker === 0xdd) {
+      if (end !== p + 2) return false;
       restartEvery = u16(p);
     } else if (marker === 0xc2) {
       return null;
     } else if (marker === 0xc0 || marker === 0xc1) {
       const count = u8(p + 5);
+      if (components.length > 0) return null;
       if (u8(p) !== 8 || (count !== 1 && count !== 3) || end !== p + 6 + count * 3) return false;
       const sampling = Array.from({ length: count }, (_, i) => ({
         id: u8(p + 6 + i * 3), h: u8(p + 7 + i * 3) >> 4, v: u8(p + 7 + i * 3) & 15, quant: u8(p + 8 + i * 3),
