@@ -154,7 +154,8 @@ async function slowUpload(path) {
     return Number(/status (\d+)/.exec(output)?.[1]);
   };
 }
-const reserve = (who) => JSON.parse(sql(`select public.reserve_tray('${who.id}', '${randomUUID()}', 'exam', current_date)`)).tray_id;
+const reserve = (who, of) =>
+  JSON.parse(sql(`select public.reserve_tray('${who.id}', '${randomUUID()}', 'exam', current_date, ${of ? `'${of}'` : 'null'})`)).tray_id;
 
 const a = await member('Ana');
 const b = await member('Bo');
@@ -345,10 +346,23 @@ try {
   check('its owner can, and the new photo goes too', stale.data.status === 'deleted' && (await total(f)) === 1 && stored(f.id) === 1 && files(f.id) === 1, stale);
   const twin = await checked({ face: true });
   await until(() => state(twin) === 'blocked unsafe');
+  // The winner's photo must pass, or it is rightly deleted before it can be counted.
+  gemini.answer = {};
   const pair = await Promise.all([save(f, { retake_of: twin }), save(f, { retake_of: twin })]);
   check('two phones retaking one entry at once: one is saved, the other is told', pair.map((r) => r.data.status).sort().join() === 'not_retakeable,saved', pair);
   check('and the entry has one photo', (await total(f)) === 2 && (await until(() => stored(f.id) === 2)), stored(f.id));
   await fn('delete-tray', f.token, { tray_id: twin });
+  // Deleted while a retake is still being uploaded: one photo is stored, one is half-way.
+  const ended_entry = await checked({ face: true });
+  await until(() => state(ended_entry) === 'blocked unsafe' && stored(f.id) === 1);
+  const [first, second] = [0, 1].map(() => `${f.id}/${reserve(f, ended_entry)}`);
+  const there = await slowUpload(`${first}.jpg`);
+  check('a retake is stored but not saved', (await there()) === 200 && stored(f.id) === 2, stored(f.id));
+  const halfway = await slowUpload(`${second}.jpg`);
+  const ended = await fn('delete-tray', f.token, { tray_id: ended_entry });
+  check('deleting the entry removes that photo before it is confirmed', ended.data.status === 'deleted' && stored(f.id) === 1 && files(first) === 0, [ended, stored(f.id), files(first)]);
+  const refused = await halfway();
+  check('and the photo still on its way is refused', refused >= 400 && (await until(() => stored(f.id) === 1 && files(f.id) === 1 && files(second) === 0)), refused);
   const second_bad = await checked({ screen: true });
   check('and a photo that fails again can be told apart', await until(() => state(second_bad) === 'blocked unsafe' && stored(f.id) === 1), state(second_bad));
 

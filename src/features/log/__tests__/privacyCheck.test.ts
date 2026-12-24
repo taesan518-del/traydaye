@@ -91,6 +91,9 @@ it.each<[string, object]>([
   ['a rating of the wrong type', { safetyRatings: [{ ...rating, probability: 1 }] }],
   ['a high rating', { safetyRatings: [{ ...rating, probability: 'HIGH' }] }],
   ['a severe rating', { safetyRatings: [{ ...rating, severity: 'HARM_SEVERITY_HIGH' }] }],
+  ['a score that contradicts its rating', { safetyRatings: [{ ...rating, probabilityScore: 1 }] }],
+  ['an impossible score', { safetyRatings: [{ ...rating, probabilityScore: -2 }] }],
+  ['a severity score', { safetyRatings: [{ ...rating, severityScore: 42 }] }],
   ['a score that is not a number', { safetyRatings: [{ ...rating, probabilityScore: { blocked: true } }] }],
   ['a rating that is blocked', { safetyRatings: [{ ...rating, blocked: true }] }],
   ['a rating that says neither', { safetyRatings: [{ ...rating, blocked: null }] }],
@@ -126,7 +129,7 @@ it('passes the replies Google really sends', async () => {
     modelVersion: 'gemini-3.5-flash-lite',
     responseId: 'aB3_-xyz',
   };
-  const rated = reply(clear, { safetyRatings: [rating, { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', probability: 'LOW', blocked: false, probabilityScore: 0.1 }] });
+  const rated = reply(clear, { safetyRatings: [rating, { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', probability: 'LOW', blocked: false }] });
   for (const body of [real, rated]) {
     await expect(checkPhoto('p', { key: 'k', fetcher: answering(body) })).resolves.toEqual({ result: 'safe', reasons: [] });
   }

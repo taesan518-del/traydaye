@@ -23,6 +23,7 @@ Preparing the photo:
 - Until a photo passes, only its owner can reach it.
 - An unsafe photo is deleted at once.
 - A photo the check can't assess (error or timeout) stays owner-only and unshared while it is retried in the background. At 24 hours after saving, it is no longer served and is deleted, and the owner is told. This also happens sooner if every attempt has been used.
+- The camera screen holds its own copy of a photo until it is saved. That copy goes after 10 minutes if we couldn't confirm the save, and after an hour if it was never saved.
 - After either deletion, only the owner's category, log timestamps, status and coded check history are kept.
 - No moderator opens private images.
 - No detection method guarantees zero misses. San accepts this remaining risk for the pilot.

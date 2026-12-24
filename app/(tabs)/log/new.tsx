@@ -1,17 +1,19 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchLog, saveTray } from '@/features/log/api';
 import { CATEGORIES, categoryName, orderCategories, type Category } from '@/features/log/categories';
 import { dayName, isDay, monthOf, today as currentDay } from '@/features/log/dates';
 import {
   CHOOSE_CATEGORY,
+  PHOTO_CLEARED,
   PHOTO_FAILED,
   RETAKE_GONE,
   RETAKE_KEEPS,
   SAVE_BUSY,
+  SAVE_CLEARED,
   SAVE_DELETED,
   SAVE_REFUSED,
   SAVE_UNCONFIRMED,
@@ -26,6 +28,11 @@ import { Body, Button, ErrorText, Heading, Screen } from '@/lib/ui';
 import { colors, radius, spacing, type } from '@/theme';
 
 const ANSWERS = { busy: SAVE_BUSY, deleted: SAVE_DELETED, gone: RETAKE_GONE, refused: SAVE_REFUSED };
+
+// The privacy rules delete a photo that hasn't passed its check, so this screen's copy can't stay
+// either. Once a save may have reached the server, it is kept only long enough to send it again.
+const UNSENT_LIFETIME = 60 * 60 * 1000;
+const UNCONFIRMED_LIFETIME = 10 * 60 * 1000;
 
 /** Take a photo, pick a category, save. The photo is held in memory until then. */
 export default function NewTrayScreen() {
@@ -47,6 +54,8 @@ export default function NewTrayScreen() {
   // After a save with no clear answer, only the very same tray may be sent again: it may already
   // be in the log, and changes to it would be lost.
   const [unconfirmed, setUnconfirmed] = useState(false);
+  // When the photo held here goes, saved or not.
+  const [photoUntil, setPhotoUntil] = useState(0);
   const mounted = useRef(true);
   const locked = busy !== null || unconfirmed;
 
@@ -65,11 +74,39 @@ export default function NewTrayScreen() {
     };
   }, []);
 
+  useEffect(() => {
+    // A save in progress is let finish. It then lands here again with its answer.
+    if (!photo || busy === 'save') return;
+    const clearIfDue = () => {
+      if (Date.now() < photoUntil) return;
+      setPhoto(null);
+      setUnconfirmed(false);
+      setSaveKey(newSaveKey());
+      setError(unconfirmed ? SAVE_CLEARED : PHOTO_CLEARED);
+    };
+    clearIfDue();
+    const timer = setTimeout(clearIfDue, Math.max(0, photoUntil - Date.now()));
+    // Timers stand still while the app is in the background.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') clearIfDue();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [photo, busy, photoUntil, unconfirmed]);
+
+  function markUnconfirmed() {
+    setUnconfirmed(true);
+    setPhotoUntil((until) => Math.min(until, Date.now() + UNCONFIRMED_LIFETIME));
+  }
+
   async function onTake(take: () => Promise<string>) {
     setError(null);
     setBusy('photo');
     try {
       setPhoto(await preparePhoto(await take()));
+      setPhotoUntil(Date.now() + UNSENT_LIFETIME);
     } catch {
       clearTemporaryPhotos();
       setError(PHOTO_FAILED);
@@ -92,8 +129,10 @@ export default function NewTrayScreen() {
         if (mounted.current) router.dismissTo('/log');
         return;
       }
-      setUnconfirmed(result === 'busy');
-      if (result !== 'busy') {
+      if (result === 'busy') {
+        markUnconfirmed();
+      } else {
+        setUnconfirmed(false);
         // Settled for good, so whatever is sent next is a new tray.
         setSaveKey(newSaveKey());
         // The entry is gone, so it must be photographed again on purpose.
@@ -101,7 +140,7 @@ export default function NewTrayScreen() {
       }
       setError(ANSWERS[result]);
     } catch {
-      setUnconfirmed(true);
+      markUnconfirmed();
       setError(SAVE_UNCONFIRMED);
     }
     setBusy(null);

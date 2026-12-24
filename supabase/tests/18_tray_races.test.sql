@@ -1,6 +1,6 @@
 -- Overlapping actions on trays, in two real sessions (see 09_deletion_race for how).
 begin;
-select plan(24);
+select plan(33);
 create extension if not exists dblink with schema extensions;
 create temp table c as
 select gen_random_uuid() as u, gen_random_uuid() as v, gen_random_uuid() as k,
@@ -114,6 +114,54 @@ select extensions.dblink_exec('a', 'commit');
 select is(pg_temp.finish_query('b'), 'false', 'a retake that comes after the deletion is refused');
 select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id = %L and saved_at is not null and status <> ''deleting''', w)), '0', 'and brings nothing back') from five;
 select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and starts_with(name, %L); delete from auth.users where id = %L; commit$$, w, w)) from four;
+
+-- An entry deleted on one phone while another starts, uploads or saves a retake of it (Codex review 6)
+create temp table six as select gen_random_uuid() as w, gen_random_uuid() as e1, gen_random_uuid() as e2, gen_random_uuid() as e3, gen_random_uuid() as r3, gen_random_uuid() as e4, gen_random_uuid() as r4;
+select extensions.dblink_exec('setup', format(
+  $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
+    insert into public.profiles (id, display_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, status, saved_at, check_cutoff_at, photo_purged_at, purge_reason)
+      select x, %L, gen_random_uuid(), 'exam', current_date, 'blocked', now(), now() + interval '24 hours', now(), 'unsafe' from unnest(array[%L, %L, %L, %L]::uuid[]) x;
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, retake_of) values
+      (%L, %L, gen_random_uuid(), 'exam', current_date, %L), (%L, %L, gen_random_uuid(), 'exam', current_date, %L);
+    insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$,
+  w, w || '@race.example.test', w, w, w, e1, e2, e3, e4, r3, w, e3, r4, w, e4, w || '/' || r4 || '.jpg')) from six;
+-- The retake starts first
+select extensions.dblink_exec('a', 'begin');
+select is(pg_temp.q('a', format('select public.reserve_tray(%L, gen_random_uuid(), ''exam'', current_date, %L) ->> ''status''', w, e1)), 'reserved', 'a retake is starting') from six;
+select extensions.dblink_send_query('b', format('select public.begin_tray_deletion(%L, %L)', w, e1)) from six;
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('b'), 1, 'the deletion of its entry waits for it');
+select extensions.dblink_exec('a', 'commit');
+select pg_temp.finish_query('b');
+select is(pg_temp.q('setup', format('select string_agg(status::text, '','') from public.trays where retake_of = %L', e1)), 'deleting', 'and then ends it') from six;
+-- The deletion first
+select extensions.dblink_exec('a', 'begin');
+select pg_temp.q('a', format('select public.begin_tray_deletion(%L, %L)', w, e2)) from six;
+select extensions.dblink_send_query('b', format('select public.reserve_tray(%L, gen_random_uuid(), ''exam'', current_date, %L) ->> ''status''', w, e2)) from six;
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('b'), 1, 'a retake started during a deletion waits');
+select extensions.dblink_exec('a', 'commit');
+select is(pg_temp.finish_query('b'), 'not_retakeable', 'and is refused');
+-- While its photo is being recorded
+select extensions.dblink_exec('a', 'begin');
+select extensions.dblink_exec('a', format($$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$, w || '/' || r3 || '.jpg')) from six;
+select extensions.dblink_send_query('b', format('select public.begin_tray_deletion(%L, %L)', w, e3)) from six;
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('b'), 1, 'the deletion waits for a photo that is being recorded');
+select extensions.dblink_exec('a', 'commit');
+select pg_temp.finish_query('b');
+select is(pg_temp.q('setup', format('select string_agg(f, '','') from public.entry_leftovers(%L, %L) f where f like ''%%%s%%''', w, e3, r3)), w || '/' || r3 || '.jpg', 'and then has it to remove') from six;
+-- While it is being saved: the deletion holds the entry, so the save must wait without a deadlock
+select extensions.dblink_exec('a', 'begin');
+select pg_temp.q('a', format('select id::text from public.trays where id = %L for update', e4)) from six;
+select extensions.dblink_send_query('b', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', w, r4)) from six;
+select pg_sleep(0.3);
+select pg_temp.q('a', format('select public.begin_tray_deletion(%L, %L)', w, e4)) from six;
+select extensions.dblink_exec('a', 'commit');
+select is(pg_temp.finish_query('b'), 'false', 'a save that meets a deletion half-way is refused');
+select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id = %L and status <> ''deleting''', w)), '0', 'and all four entries are gone') from six;
+select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and starts_with(name, %L); delete from auth.users where id = %L; commit$$, w, w)) from six;
 
 select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and (starts_with(name, %L) or starts_with(name, %L)); delete from auth.users where id in (%L, %L); commit$$, u, v, u, v)) from c;
 select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id in (%L, %L)', u, v)), '0', 'the test cleans up after itself') from c;

@@ -162,7 +162,7 @@ The privacy check, for private logs only. There is no sharing yet.
   - Only a tray whose photo the privacy rules deleted, or whose cutoff has passed, can be retaken.
   - The new photo is a new `trays` row with its own ID, path, nine attempts and 24 hours. While it uploads, `retake_of` names the entry and nothing else changes, so a cancelled or failed retake leaves the entry and its notice alone.
   - `finish_tray` swaps the two in one transaction. The new row takes the entry's `tray_date`, category and `saved_at`. The entry's `log` event moves to it, and no second event is queued. The old row goes, and its save key is remembered so that a late copy of the first save adds nothing.
-  - If the entry was deleted or retaken elsewhere meanwhile, the retake is refused and its photo removed.
+  - If the entry was deleted or retaken elsewhere meanwhile, the retake is refused and its photo removed. Deleting an entry ends every retake of it that is still uploading, and is confirmed only once those photos are gone too. The entry is always locked before its retakes.
   - **Old IDs.** `private.replaced_trays` leads from every earlier ID of an entry to its newest. `delete-tray` deletes the entry as it is now, whichever ID it is given, and confirms only when no version has a row or a photo left.
   - Retries are timed from 24 hours before `check_cutoff_at`, because `saved_at` can be older than the photo.
 - **Not built:** the owner's "Try again" (San decided against it, 24 Dec 2026), and any way for a member to read `privacy_checks`.

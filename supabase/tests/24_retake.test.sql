@@ -1,6 +1,6 @@
 -- Retake: the new photo takes over the entry whose photo was deleted, and gets a full check itself.
 begin;
-select plan(77);
+select plan(88);
 delete from auth.users;
 set local storage.allow_delete_query = 'true';
 delete from storage.objects where bucket_id = 'tray-photos';
@@ -204,5 +204,40 @@ create temp table y as select pg_temp.blocked(47) as id;
 select ok(public.is_retakeable(:'a', id), 'an entry with a deleted photo can be retaken') from y;
 select ok(not public.is_retakeable(:'b', id), 'by its owner only') from y;
 select ok(not public.is_retakeable(:'a', id), 'and not once it has been') from w1;
+
+-- Deleted while a retake of it is still being uploaded (Codex review 6, finding 2)
+create temp table p1 as select pg_temp.blocked(30) as id;
+create temp table half as select (pg_temp.reserve(31, id) ->> 'tray_id')::uuid as id from p1;
+create temp table landed as select (pg_temp.reserve(32, id) ->> 'tray_id')::uuid as id from p1;
+create temp table elsewhere as select (pg_temp.reserve(33) ->> 'tray_id')::uuid as id;
+select pg_temp.put(id) from landed;
+select is(public.begin_tray_deletion(:'b', id), null, 'another member deleting it') from p1;
+select is((select count(*)::int from public.trays where status = 'uploading' and retake_of = p1.id), 2, 'stops no retake') from p1;
+select public.begin_tray_deletion(:'a', id) from p1;
+select throws_ok(format('select pg_temp.put(%L)', id), '42501', null, 'a retake can no longer deliver its photo') from half;
+select is(pg_temp.finish(id), false, 'and one already stored cannot be saved') from landed;
+select public.settle_trays();
+select is(pg_temp.left(p1.id), array[landed.id::text], 'the deletion is not over while that photo is stored') from p1, landed;
+select is((select status::text from public.trays t where t.id = e.id), 'uploading', 'another tray being saved is left alone') from elsewhere e;
+select pg_temp.remove(id) from landed;
+select public.settle_trays();
+select is(pg_temp.left(id), '{}', 'then it is') from p1;
+select is(pg_temp.reserve(31, id) ->> 'status', 'not_retakeable', 'and the retake is told the entry is gone') from p1;
+
+-- The same for a later retake, deleted by the first ID, with the worker of the retake gone for good
+create temp table q1 as select pg_temp.blocked(34) as id;
+create temp table loser as select (pg_temp.reserve(37, id) ->> 'tray_id')::uuid as id from q1;
+create temp table q2 as select pg_temp.save(35, id) as id from q1;
+select pg_temp.check_as(id, 'unsafe', '{face}') from q2;
+select pg_temp.remove(id) from q2;
+select public.settle_trays();
+create temp table q3 as select (pg_temp.reserve(36, id) ->> 'tray_id')::uuid as id from q2;
+select pg_temp.put(id) from q3;
+select pg_temp.put(id) from loser;
+select public.begin_tray_deletion(:'a', id) from q1;
+select public.settle_trays();
+select is(pg_temp.left(q1.id), (select array_agg(i order by i) from unnest(array[q3.id::text, loser.id::text]) i), 'every unfinished retake of any version is waited for') from q1, q3, loser;
+select is((select count(*)::int from public.photos_to_purge(100) f where f like '%' || q3.id || '%' or f like '%' || loser.id || '%'), 2, 'and the sweep may remove their photos at once') from q3, loser;
+select ok(not has_function_privilege('authenticated', 'private.entry_versions(uuid, uuid)', 'execute'), 'members cannot ask which versions an entry had');
 select * from finish();
 rollback;

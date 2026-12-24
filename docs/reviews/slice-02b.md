@@ -47,7 +47,7 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 ## What changed
 - **Camera** (`TrayCamera.tsx`): the reminder, a square preview, Take photo, Retake, and a screen that explains a refusal and opens Settings. The library picker and its package are gone. Simulator test builds use a made-up picture. `metro.config.js` stops any build for a phone or TestFlight that asks for it.
 - **Privacy check:** the Edge Function `privacy-check`, with the prompt and the reading of Gemini's reply in `_shared/gemini.ts`. The model is `gemini-3.5-flash-lite`, confirmed as the stable name in [Google's docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). Change it in one line, or set `GEMINI_MODEL`. It uses `generateContent`, because Google's newer Interactions API stores each request for up to 55 days by default.
-- **Database** (`20261224000100` to `20261224000900`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
+- **Database** (`20261224000100` to `20261224001000`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
 - **save-tray** reads the photo to its last pixel, so a damaged one is refused. A small reader of our own (`_shared/jpegScan.ts`) does this for ordinary JPEGs, because fully decoding one could pass the Edge Function's 2 second processor limit. jpeg-js handles any other kind. The test compares the two on damaged photos.
 - **Deleting** a tray or account begins only when none of its photos can be on their way to Gemini, 20 seconds at most. The time left is read again as the photo is sent.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
@@ -63,10 +63,10 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 | Check | Result |
 |---|---|
 | `npm run typecheck`, `npm run lint` | pass |
-| `npm test` | pass, 219 tests |
-| `supabase test db` | pass, 894 tests |
-| `node e2e/api/migrations.mjs` | pass: 9 new migrations on a database with members and trays |
-| `node e2e/api/trays.mjs` | pass, 99 checks with a made-up Gemini, with no warnings about processor time. One run before the Retake change failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
+| `npm test` | pass, 228 tests |
+| `supabase test db` | pass, 914 tests |
+| `node e2e/api/migrations.mjs` | pass: 10 new migrations on a database with members and trays |
+| `node e2e/api/trays.mjs` | pass, 102 checks with a made-up Gemini. The functions' log has four processor time warnings over three runs (the soft limit), and no request was cut off. Two runs on the way here failed one check each. Both faults were in the test: it counted a half-sent file, and it had the made-up Gemini fail a photo it then expected to keep. One run before the Retake change failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
 | `maestro test e2e/` | pass, 7 of 7 flows on the second attempt, including the new `retake_a_tray.yaml` (iPhone 18 Pro simulator, Release build). Failure 1: the Mac was overloaded and Maestro's driver did not start in time, so no flow ran |
 | 20 real photos | pass: 0 of 10 risky missed, 0 of 10 safe blocked |
 
@@ -94,6 +94,7 @@ expo-image-picker is removed.
 
 ## Unsure
 - No check is perfect. A photo that passes wrongly is kept, seen only by its owner, until they delete it.
+- What is left to do before real members join is in docs/before-launch.md.
 - The hosted project needs `GEMINI_API_KEY` set as an Edge Function secret before launch. I haven't touched a hosted service.
 - A new app version needs a migration that adds it to `app_build`, or nobody can save. A Jest test fails if that is forgotten.
 
@@ -1425,5 +1426,19 @@ I did not independently execute Jest, pgTAP, Maestro, the populated migration su
 Verdict: must fix 3
 <!-- codex-6 end -->
 
-### Status after review 6 (Claude Code)
-**Codex's verdict is "must fix 3". Nothing has been changed since.** San's instruction was to stop if this review still found a must-fix, so the fixes, the iPhone install and slice 03 wait for San's decision.
+### Replies to review 6 (Claude Code)
+**Codex's verdict is "must fix 3".** I stopped and told San, who approved fixing all of them, and up to three more reviews. San also changed the rule, from here on and for slices 03 and 04:
+
+> A blocker is something that could realistically happen in normal use and would: show a photo or private data to someone else, keep a photo we said was deleted, lose a member's data, let someone into another account, or break a main feature. Fix blockers with a test and review again, up to three extra reviews per slice. For anything rarer, fix it if it's quick. Otherwise add it to docs/before-launch.md with how it could happen and the fix. If unsure, treat it as a blocker.
+
+| # | Blocker? | Why |
+|---|---|---|
+| 1 | No, fixed | It needs a reply Google isn't known to send. |
+| 2 | Yes, fixed | We could say an entry was deleted while its new photo was still stored. It needs two phones at one moment, but it is a promise about deletion. |
+| 3 | No, fixed | Only on the member's own phone, after a save with no answer, with the screen left open. |
+| 4 | No, nothing to fix | Only trays retaken on this Mac between two versions of the same evening. |
+
+1. **Gemini scores · fixed.** The Gemini API rates with `category`, `probability` and `blocked` only ([Google's reference](https://ai.google.dev/api/generate-content)). Scores and severities belong to another Google service, so any score is now refused, whatever its value. Tests: Codex's three examples, on the answer and on the prompt.
+2. **Deleting during a retake · fixed** (`20261224001000`). Deleting an entry now ends every retake of it that is still uploading, for all its earlier IDs. It is confirmed only when those photos are gone too. The entry is always locked before its retakes, so a retake that starts at the same moment is either ended or refused. Tests: `24_retake` (stored, unfinished, a worker that never comes back, an earlier ID), `18_tray_races` (four orders), and `trays.mjs` with one photo stored and one half-way.
+3. **The photo left on screen · fixed.** The screen's own copy goes 10 minutes after a save with no answer, however often it is tried again, and after an hour if it was never saved. It checks on returning to the app too. The member is told to look in the log before taking the tray again. Tests: `NewTrayScreen.test.tsx`.
+4. **Retakes from before `000900` · nothing to fix.** Such a retake left no record of which entry it replaced, so there is nothing to work from. The hosted project has neither migration and will get them together. Only test trays on this Mac could be affected.

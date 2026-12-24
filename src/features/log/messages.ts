@@ -18,6 +18,9 @@ export const RETAKE_GONE = 'This entry was deleted, or already has a new photo.'
 export const SAVE_BUSY = 'Still saving. Try again in a moment.';
 export const SAVE_UNCONFIRMED =
   "We couldn't confirm that your tray was saved. Tap Save again. It won't be added twice.";
+export const PHOTO_CLEARED = "This photo wasn't saved in time, so it was cleared. Take it again.";
+export const SAVE_CLEARED =
+  "We couldn't confirm your save, and this photo has now been cleared. Look in your log first. If the tray isn't there, take it again.";
 export const DELETE_TRAY_UNCONFIRMED = "We couldn't confirm that your tray was deleted. Try again.";
 export const PHOTO_EXPIRING = "This photo couldn't be checked, so it's being deleted. Your log entry is kept.";
 export const PHOTO_EXPIRED = "This photo couldn't be checked, so it was deleted. Your log entry is kept.";

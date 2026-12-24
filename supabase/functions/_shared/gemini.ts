@@ -101,13 +101,12 @@ const shaped = (tests: Record<string, Test>, needed: string[] = []): Test => (va
   && Object.entries(value).every(([field, item]) => Object.hasOwn(tests, field) && tests[field]!(item))
   && needed.every((field) => Object.hasOwn(value, field));
 
+// The Gemini API rates with words only. Scores and severities belong to another Google service, so one
+// here is unexpected and refused.
 // Google leaves out `blocked` when it is false. A rating that isn't low counts as a warning.
 const isCalmRating = shaped({
   category: matches(/^HARM_CATEGORY_[A-Z_]+$/),
   probability: matches(/^(NEGLIGIBLE|LOW)$/),
-  probabilityScore: isNumber,
-  severity: matches(/^HARM_SEVERITY_(NEGLIGIBLE|LOW)$/),
-  severityScore: isNumber,
   blocked: (value) => value === false,
 }, ['category', 'probability']);
 const areCalmRatings: Test = (value) =>
