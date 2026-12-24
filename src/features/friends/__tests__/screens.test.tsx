@@ -1,0 +1,275 @@
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+
+import HallScreen from '../../../../app/(tabs)/hall';
+import BlockedScreen from '../../../../app/(tabs)/me/blocked';
+import FindScreen from '../../../../app/(tabs)/me/find';
+import FriendsScreen from '../../../../app/(tabs)/me/friends';
+import PersonScreen from '../../../../app/(tabs)/me/person/[id]';
+import * as api from '../api';
+import type { Person } from '../api';
+import { ACTION_FAILED, LOAD_FAILED, NOBODY_FOUND, PERSON_GONE, REPORTED, SEARCH_HINT, SLOW_DOWN } from '../messages';
+
+const mockRouter = { push: jest.fn(), back: jest.fn() };
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  useLocalSearchParams: () => ({ id: 'mina-id' }),
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+}));
+jest.mock('@/lib/supabase', () => ({ supabase: {} }));
+jest.mock('../api');
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: jest.requireActual('react-native').View }));
+
+const mocked = jest.mocked(api);
+const person = (first: string, relation: Person['relation'] = 'none'): Person => ({
+  id: `${first.toLowerCase()}-id`,
+  first_name: first,
+  last_name: 'Lee',
+  username: first.toLowerCase(),
+  relation,
+});
+const NOBODY = { friends: [], received: [], sent: [] };
+
+let alert: jest.SpyInstance;
+beforeEach(() => {
+  jest.clearAllMocks();
+  Object.values(mocked).forEach((mock) => jest.isMockFunction(mock) && mock.mockReset());
+  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+});
+/** Taps the last button of the confirmation on screen. */
+async function confirm() {
+  const buttons = alert.mock.calls.at(-1)?.[2] as { onPress?: () => void }[];
+  await act(async () => buttons.at(-1)?.onPress?.());
+}
+
+describe('Hall welcome', () => {
+  it('offers San once, and yes adds them', async () => {
+    mocked.fetchWelcome.mockResolvedValueOnce(person('San')).mockResolvedValue(null);
+    mocked.answerWelcome.mockResolvedValue('friends');
+    await render(<HallScreen />);
+    expect(screen.getByText('San Lee')).toBeTruthy();
+    expect(screen.getByText(/You can say no/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('welcome-yes'));
+    expect(mocked.answerWelcome.mock.calls).toEqual([[true]]);
+    expect(screen.queryByTestId('welcome-yes')).toBeNull();
+  });
+
+  it('takes no for an answer', async () => {
+    mocked.fetchWelcome.mockResolvedValueOnce(person('San')).mockResolvedValue(null);
+    mocked.answerWelcome.mockResolvedValue('declined');
+    await render(<HallScreen />);
+    await fireEvent.press(screen.getByTestId('welcome-no'));
+    expect(mocked.answerWelcome.mock.calls).toEqual([[false]]);
+    expect(screen.queryByTestId('welcome-no')).toBeNull();
+  });
+
+  it('keeps the offer when the answer cannot be sent', async () => {
+    mocked.fetchWelcome.mockResolvedValue(person('San'));
+    mocked.answerWelcome.mockRejectedValue(new Error('offline'));
+    await render(<HallScreen />);
+    await fireEvent.press(screen.getByTestId('welcome-yes'));
+    expect(screen.getByText(ACTION_FAILED)).toBeTruthy();
+    expect(screen.getByTestId('welcome-yes')).toBeTruthy();
+  });
+
+  it('shows nothing without an offer, or when it cannot be loaded', async () => {
+    mocked.fetchWelcome.mockRejectedValue(new Error('offline'));
+    await render(<HallScreen />);
+    expect(screen.queryByTestId('welcome-yes')).toBeNull();
+  });
+});
+
+describe('Friends', () => {
+  it('lists requests, friends and sent requests, and accepts one', async () => {
+    mocked.fetchConnections
+      .mockResolvedValueOnce({ friends: [person('Ana', 'friends')], received: [person('Mina', 'received')], sent: [person('Omar', 'sent')] })
+      .mockResolvedValue({ friends: [person('Ana', 'friends'), person('Mina', 'friends')], received: [], sent: [person('Omar', 'sent')] });
+    mocked.answerRequest.mockResolvedValue('friends');
+    await render(<FriendsScreen />);
+    for (const name of ['Ana Lee', 'Mina Lee', 'Omar Lee']) expect(screen.getByText(name)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('accept-mina'));
+    expect(mocked.answerRequest.mock.calls).toEqual([['mina-id', true]]);
+    expect(screen.queryByTestId('accept-mina')).toBeNull();
+    expect(screen.getByText('Mina Lee')).toBeTruthy();
+  });
+
+  it('declines, cancels and opens people', async () => {
+    mocked.fetchConnections.mockResolvedValue({ friends: [], received: [person('Mina', 'received')], sent: [person('Omar', 'sent')] });
+    mocked.answerRequest.mockResolvedValue('declined');
+    mocked.cancelRequest.mockResolvedValue('none');
+    await render(<FriendsScreen />);
+    await fireEvent.press(screen.getByTestId('decline-mina'));
+    await fireEvent.press(screen.getByTestId('cancel-omar'));
+    expect(mocked.answerRequest.mock.calls).toEqual([['mina-id', false]]);
+    expect(mocked.cancelRequest.mock.calls).toEqual([['omar-id']]);
+    await fireEvent.press(screen.getByTestId('person-omar'));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/me/person/[id]', params: { id: 'omar-id' } });
+  });
+
+  it('says when there is nobody yet', async () => {
+    mocked.fetchConnections.mockResolvedValue(NOBODY);
+    await render(<FriendsScreen />);
+    expect(screen.getByTestId('no-friends')).toBeTruthy();
+  });
+
+  it('does not say there is nobody when the list did not load', async () => {
+    mocked.fetchConnections.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(NOBODY);
+    await render(<FriendsScreen />);
+    expect(screen.getByText(LOAD_FAILED)).toBeTruthy();
+    expect(screen.queryByTestId('no-friends')).toBeNull();
+    await fireEvent.press(screen.getByTestId('friends-reload'));
+    expect(screen.getByTestId('no-friends')).toBeTruthy();
+  });
+});
+
+describe('Find members', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const typing = async (text: string, wait = 400) => {
+    await fireEvent.changeText(screen.getByTestId('find-input'), text);
+    await act(async () => jest.advanceTimersByTime(wait));
+  };
+
+  it('searches once the member pauses, from 2 letters', async () => {
+    mocked.searchMembers.mockResolvedValue({ status: 'ok', people: [person('Mina')] });
+    await render(<FindScreen />);
+    await typing('m');
+    await typing(' @m');
+    expect(mocked.searchMembers).not.toHaveBeenCalled();
+    expect(screen.getByText(SEARCH_HINT)).toBeTruthy();
+    await typing('mi', 100);
+    await typing('min');
+    expect(mocked.searchMembers.mock.calls).toEqual([['min']]);
+    expect(screen.queryByText(SEARCH_HINT)).toBeNull();
+    await fireEvent.press(screen.getByTestId('person-mina'));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/me/person/[id]', params: { id: 'mina-id' } });
+  });
+
+  it('never shows a late answer to an earlier search', async () => {
+    let late: (result: api.SearchResult) => void = () => undefined;
+    mocked.searchMembers
+      .mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+      .mockResolvedValueOnce({ status: 'ok', people: [person('Omar')] });
+    await render(<FindScreen />);
+    await typing('min');
+    await typing('oma');
+    await act(async () => late({ status: 'ok', people: [person('Mina')] }));
+    expect(screen.getByText('Omar Lee')).toBeTruthy();
+    expect(screen.queryByText('Mina Lee')).toBeNull();
+  });
+
+  it.each([
+    ['nobody', { status: 'ok', people: [] } as api.SearchResult, NOBODY_FOUND],
+    ['too many searches', { status: 'rate_limited' } as api.SearchResult, SLOW_DOWN],
+  ])('says so: %s', async (_name, result, message) => {
+    mocked.searchMembers.mockResolvedValue(result);
+    await render(<FindScreen />);
+    await typing('min');
+    expect(screen.getByText(message)).toBeTruthy();
+  });
+
+  it('says when it could not search', async () => {
+    mocked.searchMembers.mockRejectedValue(new Error('offline'));
+    await render(<FindScreen />);
+    await typing('min');
+    expect(screen.getByText(LOAD_FAILED)).toBeTruthy();
+  });
+});
+
+describe('One member', () => {
+  it('sends a request, and then offers to cancel it', async () => {
+    mocked.fetchPerson.mockResolvedValueOnce(person('Mina')).mockResolvedValue(person('Mina', 'sent'));
+    mocked.sendRequest.mockResolvedValue('sent');
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-ask'));
+    expect(mocked.sendRequest.mock.calls).toEqual([['mina-id']]);
+    expect(screen.getByTestId('person-cancel')).toBeTruthy();
+  });
+
+  it('says when too many requests were sent', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    mocked.sendRequest.mockResolvedValue('rate_limited');
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-ask'));
+    expect(screen.getByText(SLOW_DOWN)).toBeTruthy();
+  });
+
+  it('shows what the server has when the answer was lost', async () => {
+    mocked.fetchPerson.mockResolvedValueOnce(person('Mina', 'received')).mockResolvedValue(person('Mina', 'friends'));
+    mocked.answerRequest.mockRejectedValue(new Error('offline'));
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-accept'));
+    expect(screen.getByTestId('person-friends')).toBeTruthy();
+  });
+
+  it('removes a friend only after asking', async () => {
+    mocked.fetchPerson.mockResolvedValueOnce(person('Mina', 'friends')).mockResolvedValue(person('Mina'));
+    mocked.removeFriend.mockResolvedValue('none');
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-remove'));
+    expect(mocked.removeFriend).not.toHaveBeenCalled();
+    await confirm();
+    expect(mocked.removeFriend.mock.calls).toEqual([['mina-id']]);
+    expect(screen.getByTestId('person-ask')).toBeTruthy();
+  });
+
+  it('blocks only after asking, then leaves the page', async () => {
+    mocked.fetchPerson.mockResolvedValueOnce(person('Mina')).mockResolvedValue(null);
+    mocked.blockMember.mockResolvedValue('blocked');
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-block'));
+    expect(mocked.blockMember).not.toHaveBeenCalled();
+    await confirm();
+    expect(mocked.blockMember.mock.calls).toEqual([['mina-id']]);
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays when the block did not go through', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    mocked.blockMember.mockRejectedValue(new Error('offline'));
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-block'));
+    await confirm();
+    expect(screen.getByText(ACTION_FAILED)).toBeTruthy();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it('reports with one of the fixed reasons', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    mocked.reportMember.mockResolvedValue('reported');
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-report'));
+    expect(screen.queryByText(REPORTED)).toBeNull();
+    await fireEvent.press(screen.getByTestId('report-patient_info'));
+    expect(mocked.reportMember.mock.calls).toEqual([['mina-id', 'patient_info']]);
+    expect(screen.getByText(REPORTED)).toBeTruthy();
+  });
+
+  it('does not thank anyone for a report that failed', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    mocked.reportMember.mockRejectedValue(new Error('offline'));
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-report'));
+    await fireEvent.press(screen.getByTestId('report-other'));
+    expect(screen.queryByText(REPORTED)).toBeNull();
+    expect(screen.getByText(ACTION_FAILED)).toBeTruthy();
+  });
+
+  it('says the same for someone gone, hidden or never there', async () => {
+    mocked.fetchPerson.mockResolvedValue(null);
+    await render(<PersonScreen />);
+    expect(screen.getByText(PERSON_GONE)).toBeTruthy();
+    expect(screen.queryByTestId('person-block')).toBeNull();
+  });
+});
+
+describe('Blocked members', () => {
+  it('unblocks one', async () => {
+    mocked.fetchBlocked.mockResolvedValueOnce([person('Mina', 'blocked')]).mockResolvedValue([]);
+    mocked.unblockMember.mockResolvedValue('unblocked');
+    await render(<BlockedScreen />);
+    await fireEvent.press(screen.getByTestId('unblock-mina'));
+    expect(mocked.unblockMember.mock.calls).toEqual([['mina-id']]);
+    expect(screen.getByTestId('blocked-nobody')).toBeTruthy();
+  });
+});

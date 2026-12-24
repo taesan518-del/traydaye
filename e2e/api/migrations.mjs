@@ -52,7 +52,7 @@ try {
     update public.trays set status = 'check_failed', saved_at = now() - interval '3 days', check_cutoff_at = now() - interval '2 days', photo_purged_at = now(), purge_reason = 'check_expired' where id = '${tray(3)}';`);
   const snapshot = () => run(`select md5(string_agg(r, '|' order by r)) from (
       select concat_ws(',', id, owner_id, save_key, procedure_category, tray_date, created_at, saved_at, check_cutoff_at, photo_purged_at) r from public.trays
-      union all select concat_ws(',', id, coalesce(to_jsonb(p) ->> 'first_name', to_jsonb(p) ->> 'display_name'), friend_code, outfit) from public.profiles p
+      union all select concat_ws(',', id, coalesce(to_jsonb(p) ->> 'first_name', to_jsonb(p) ->> 'display_name'), outfit) from public.profiles p
       union all select concat_ws(',', event_id, actor_id, event, occurred_at) from public.analytics_delivery
       union all select concat_ws(',', id, name) from storage.objects) x`);
   const before = snapshot();
@@ -91,6 +91,14 @@ try {
   check('and has no second sign_up', run(`select count(*) from public.analytics_delivery where actor_id = '${A}' and event = 'sign_up'`), '1');
   check('nothing about invites is left', run(`select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'private') and c.relname ~ 'invite|pending_signups'`), '0');
   check('nor any function that still mentions them', run(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prosrc ~ 'cohort_invites|invite_failures|issued_invite|pending_signups|display_name'`), '0');
+  // Friends, for members from before the upgrade
+  const as = (who, call) => run(`set role authenticated; set request.jwt.claims to '{"sub":"${who}","role":"authenticated"}'; select ${call}`);
+  check('someone still without a username cannot be found or asked', [as(A, `public.search_members('bea') ->> 'people'`), as(A, `public.send_friend_request('${B}')`)], ['[]', 'not_found']);
+  check('the other finishes too', join(B, 'bea_l'), 'joined');
+  check('then the two can find each other', as(B, `public.search_members('alex') #>> '{people,0,username}'`), 'alexlee');
+  check('and become friends', [as(B, `public.send_friend_request('${A}')`), as(A, `public.answer_friend_request('${B}', true)`)], ['sent', 'friends']);
+  run(`select private.set_welcome_friend('alexlee')`);
+  check('nobody was made a friend by the upgrade, and an old member can still be offered San', run(`select count(*) from public.profiles where welcome_answered_at is null`), '2');
   // Entries from before the upgrade can be retaken: one that failed its check, and one never checked.
   for (const [owner, entry, key] of [[B, tray(6), 7], [A, tray(3), 8]]) {
     const was = run(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${entry}'`);
@@ -102,6 +110,7 @@ try {
   check('totals still count the same trays', run(`set role authenticated; set request.jwt.claims to '{"sub":"${A}","role":"authenticated"}'; select public.my_log('2026-12-01') ->> 'total'`), '3');
   check('the upload under way can still finish', run(`select public.finish_tray('${A}', '${tray(4)}', '1.0.0', 'ios')`), 't');
   check('deleting an account still takes its trays', run(`delete from auth.users where id = '${B}'; select count(*) from public.trays where owner_id = '${B}'`), '0');
+  check('and its friendships', run('select count(*) from public.friendships'), '0');
 } finally {
   // Only ever the one created above.
   admin(`drop database ${DB} with (force)`);

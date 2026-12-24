@@ -52,6 +52,7 @@ maestro test e2e/        # needs the app installed on a booted iOS Simulator; se
 node e2e/api/migrations.mjs   # new migrations against a scratch database with existing members and trays
 node e2e/api/trays.mjs        # saving, checking, viewing and deleting trays on the local stack, about four minutes
 node e2e/api/join.mjs         # joining, signing in and deleting an account on the local stack, about five seconds
+node e2e/api/welcome.mjs      # makes a stand-in for San; run once before Maestro, for welcome_offer
 ```
 
 `trays.mjs` and Maestro need the functions started with a made-up Gemini, so that no test sends a

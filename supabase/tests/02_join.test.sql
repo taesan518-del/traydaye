@@ -68,7 +68,7 @@ select is((select first_name from public.profiles where id = :'b'), 'Zoë', 'an 
 select is(pg_temp.join(:'e', 'Zoë', 'Nguyễn', 'zoe2'), 'joined', 'two members can have the same name');
 
 -- Someone who joined with an invite has a first name only -------------------------------------------
-insert into public.profiles (id, first_name, friend_code) values (:'d', 'Ivy', 'DDDD4444');
+insert into public.profiles (id, first_name) values (:'d', 'Ivy');
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000000d4","role":"authenticated"}';
 select results_eq('select first_name, last_name, username from public.profiles', $$values ('Ivy', null::text, null::text)$$, 'they read their own unfinished profile');
@@ -79,7 +79,7 @@ select is(pg_temp.join(:'d', 'Ivy', 'Tan', 'zoe'), 'username_taken', 'a taken us
 select is((select username from public.profiles where id = :'d'), null, 'and changes nothing');
 select is(pg_temp.join(:'d', 'Ivana', 'T4n', 'ivy'), 'invalid_name', 'a last name is still checked');
 select is(pg_temp.join(:'d', 'Ivana', 'Tan', 'ivy'), 'joined', 'they add their last name and username');
-select is((select first_name || ' ' || last_name || ' ' || username || ' ' || friend_code from public.profiles where id = :'d'), 'Ivy Tan ivy DDDD4444',
+select is((select first_name || ' ' || last_name || ' ' || username from public.profiles where id = :'d'), 'Ivy Tan ivy',
   'and keep the first name they had, whatever was sent');
 select is((select count(*)::int from public.analytics_delivery where actor_id = :'d'), 0, 'without a second sign_up');
 

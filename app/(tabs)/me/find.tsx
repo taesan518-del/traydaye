@@ -1,0 +1,65 @@
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+
+import { searchMembers, type SearchResult } from '@/features/friends/api';
+import { LOAD_FAILED, NOBODY_FOUND, SEARCH_HINT, SLOW_DOWN } from '@/features/friends/messages';
+import { PersonCard } from '@/features/friends/PersonCard';
+import { Body, ErrorText, Field, Screen } from '@/lib/ui';
+
+const PAUSE_MS = 400;
+
+/** Searches as the member types, once they pause. Tapping someone opens their page. */
+export default function FindScreen() {
+  const router = useRouter();
+  const [query, setQuery] = useState('');
+  const [answer, setAnswer] = useState<{ query: string; result: SearchResult | 'failed' } | null>(null);
+  const wanted = query.trim();
+  const longEnough = wanted.replace(/^@+/, '').length >= 2;
+
+  useEffect(() => {
+    if (!longEnough) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      searchMembers(wanted)
+        .then((result) => active && setAnswer({ query: wanted, result }))
+        .catch(() => active && setAnswer({ query: wanted, result: 'failed' }));
+    }, PAUSE_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [wanted, longEnough]);
+
+  // Never show the answer to something else than what is typed.
+  const result = longEnough && answer?.query === wanted ? answer.result : null;
+  const problem =
+    result === 'failed' ? LOAD_FAILED : result && result.status === 'rate_limited' ? SLOW_DOWN : null;
+  const people = result && result !== 'failed' && result.status === 'ok' ? result.people : null;
+
+  return (
+    <Screen testID="find-screen" underHeader>
+      <Field
+        label="Name or username"
+        testID="find-input"
+        value={query}
+        onChangeText={setQuery}
+        maxLength={100}
+        autoFocus
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        returnKeyType="search"
+      />
+      {longEnough ? null : <Body testID="find-hint">{SEARCH_HINT}</Body>}
+      <ErrorText testID="find-error">{problem}</ErrorText>
+      {people && !people.length ? <Body testID="find-nobody">{NOBODY_FOUND}</Body> : null}
+      {people?.map((person) => (
+        <PersonCard
+          key={person.id}
+          person={person}
+          onPress={() => router.push({ pathname: '/me/person/[id]', params: { id: person.id } })}
+        />
+      ))}
+    </Screen>
+  );
+}

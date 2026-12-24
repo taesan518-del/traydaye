@@ -1,0 +1,18 @@
+# Signs out from any tab, then signs in as output.email, who is already a member. Ends on Hall.
+appId: com.traydaye.app
+---
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: settings-link
+- tapOn:
+    id: sign-out
+- extendedWaitUntil:
+    visible:
+      id: email-screen
+    timeout: 15000
+- runFlow: enter_email.yaml
+- extendedWaitUntil:
+    visible:
+      id: hall-screen
+    timeout: 15000

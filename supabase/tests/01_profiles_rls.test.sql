@@ -13,10 +13,10 @@ values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated'),
   ('00000000-0000-0000-0000-0000000000b2', 'stranger@example.test', now(), 'authenticated', 'authenticated');
 
-insert into public.profiles (id, first_name, friend_code)
+insert into public.profiles (id, first_name)
 values
-  ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222'),
-  ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333');
+  ('00000000-0000-0000-0000-0000000000a1', 'Alex'),
+  ('00000000-0000-0000-0000-0000000000b2', 'Bea');
 
 select ok(
   (select relrowsecurity from pg_class where oid = 'public.profiles'::regclass),
@@ -43,8 +43,8 @@ select throws_ok(
   'a signed-out client cannot update profiles'
 );
 select throws_ok(
-  $$insert into public.profiles (id, first_name, friend_code)
-    values ('00000000-0000-0000-0000-0000000000c3', 'Cal', 'CCCC4444')$$,
+  $$insert into public.profiles (id, first_name)
+    values ('00000000-0000-0000-0000-0000000000c3', 'Cal')$$,
   '42501', null,
   'a signed-out client cannot insert profiles'
 );
@@ -70,11 +70,7 @@ select is(
   'Alex',
   'the owner reads their own profile in full'
 );
-select is(
-  (select friend_code from public.profiles where id = '00000000-0000-0000-0000-0000000000a1'),
-  'AAAA2222',
-  'the owner reads their own friend code'
-);
+select hasnt_column('public', 'profiles', 'friend_code', 'there are no friend codes any more');
 select is(
   (select count(*)::int from public.profiles where id = '00000000-0000-0000-0000-0000000000b2'),
   0,
@@ -116,10 +112,10 @@ select throws_ok(
   'or their last name'
 );
 select throws_ok(
-  $$update public.profiles set friend_code = 'ZZZZ9999'
+  $$update public.profiles set welcome_answered_at = null
     where id = '00000000-0000-0000-0000-0000000000a1'$$,
   '42501', null,
-  'the owner cannot change their friend code'
+  'the owner cannot bring the welcome offer back'
 );
 select throws_ok(
   $$update public.profiles set deleting_at = null
@@ -134,8 +130,8 @@ select throws_ok(
   'the owner cannot change their profile ID'
 );
 select throws_ok(
-  $$insert into public.profiles (id, first_name, friend_code)
-    values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'DDDD5555')$$,
+  $$insert into public.profiles (id, first_name)
+    values ('00000000-0000-0000-0000-0000000000a1', 'Alex')$$,
   '42501', null,
   'a member cannot create a profile directly'
 );

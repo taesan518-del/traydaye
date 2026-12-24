@@ -9,9 +9,9 @@ insert into auth.users (id, email, email_confirmed_at, aud, role, created_at) va
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated', now()),
   ('00000000-0000-0000-0000-0000000000b2', 'other@example.test', now(), 'authenticated', 'authenticated', now()),
   ('00000000-0000-0000-0000-0000000000c3', 'unjoined@example.test', now(), 'authenticated', 'authenticated', now());
-insert into public.profiles (id, first_name, friend_code) values
-  ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222'),
-  ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333');
+insert into public.profiles (id, first_name) values
+  ('00000000-0000-0000-0000-0000000000a1', 'Alex'),
+  ('00000000-0000-0000-0000-0000000000b2', 'Bea');
 
 -- Stands in for the Storage API: rolled back with everything else.
 create function pg_temp.put(p_owner text, p_tray uuid) returns void language sql as $$

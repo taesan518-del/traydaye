@@ -13,6 +13,10 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
     body: 'Every member can find you by your name or username, and see your name, username and avatar. San, who runs TrayDaye, can see members’ names too.',
   },
   {
+    heading: 'Friends, blocks and reports',
+    body: 'We keep who you are friends with, who you have asked, and who you have blocked. Friends can’t see the trays in your log. If you report someone, San sees who reported whom and why. The person isn’t told. What you search for isn’t kept.',
+  },
+  {
     heading: 'Your photos',
     body: 'Photograph set-ups only, before the patient comes in. Location and camera details are removed before a photo leaves your phone. Only you can see the trays in your log.',
   },
@@ -38,6 +42,6 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   },
   {
     heading: 'Deleting',
-    body: 'You can delete any tray, or your whole account in Settings. Both remove the photos.',
+    body: 'You can delete any tray, or your whole account in Settings. Both remove the photos. Deleting your account also removes your friends, requests, blocks and reports. Only a count of reports by reason is kept.',
   },
 ];

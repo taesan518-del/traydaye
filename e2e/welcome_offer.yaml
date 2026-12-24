@@ -1,0 +1,23 @@
+# Needs `node e2e/api/welcome.mjs` first, which makes a stand-in for San on the local stack.
+appId: com.traydaye.app
+name: A new member is offered San as a first friend
+---
+- runFlow: subflows/sign_up.yaml
+- extendedWaitUntil:
+    visible:
+      id: welcome-yes
+    timeout: 15000
+- tapOn:
+    id: welcome-yes
+- extendedWaitUntil:
+    notVisible:
+      id: welcome-yes
+    timeout: 15000
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: friends-link
+- extendedWaitUntil:
+    visible:
+      id: person-san_test
+    timeout: 15000

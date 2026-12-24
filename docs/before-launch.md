@@ -18,5 +18,7 @@ San, 24 Dec 2026: no real member is invited until everything here is done. Each 
 | 4 | On the hosted project: check that a late photo upload is refused (slice 02a, question 2). | Claude Code, once San sets the project up |
 | 5 | On the hosted project: set up an email provider for the sign-in codes, with the 6-digit template and at least 60 seconds between codes for one address. The built-in one sends only a few an hour. | San and Claude Code |
 | 6 | On the hosted project: check that the gateway tests login tokens for `delete-account` (slice 01, Unsure 14). | Claude Code, once San sets the project up |
+| 7 | On the hosted project, once San has joined with their own account: run `select private.set_welcome_friend('sans_username');` in the SQL editor. Until then nobody is offered San as a first friend. | San |
+| 8 | Read member reports within 24 hours: `select * from private.reports_to_read;` in the SQL editor. Nothing tells San when one arrives. | San |
 
 The features due before launch are in docs/spec.md.
