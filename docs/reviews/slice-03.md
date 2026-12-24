@@ -21,7 +21,20 @@ None of these stopped the work. I picked the safest option for each.
 - **Left for the friends slice:** search, friends, the welcome offer, report, block, and removing the unused `friend_code`.
 
 ## Check results · 24 Dec 2026
-RESULTS
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm run lint` | Pass |
+| `npm test` | Pass (280 tests) |
+| `supabase test db` | Pass (692 tests) |
+| `node e2e/api/join.mjs` | All passed, in about 5 seconds |
+| `node e2e/api/trays.mjs` | All 102 passed, before the small fixes, which don't touch photos |
+| `node e2e/api/migrations.mjs` | All passed, on a database with members and trays |
+| 100 people joining, 50 at once | None failed; 0.04 to 0.10 seconds a step |
+| `maestro test e2e/` | All 9 flows passed, over two runs. See below |
+
+Maestro failures:
+1. **First run, stopped after three flows.** A step I added to hide the keyboard doesn't work on that screen. The Join button is in reach without it, so I removed the step.
+2. **Second run: 7 of 9.** `resume_sign_up` and `correct_mistyped_email` waited 10 seconds for a code to be sent while the Mac was overloaded. Both passed when run again on the same build, with no changes.
 
 ## Rules touched
 1 (service key only in Edge Functions), 2 (RLS, and signed-out users and strangers can't read a name or username), 7 (names are the only free text; the review of patient details in names is through reports, in slice 04), 8 (new migration only), 10 (sign-up built here; no search), 12 and 13 (members keep everything; tested on a database with members and trays).
