@@ -12,16 +12,24 @@ import { ACTION_FAILED, LOAD_FAILED, NOBODY_FOUND, PERSON_GONE, REPORTED, SEARCH
 
 /** False: opened without being told so, as Hall is on landing there from joining. */
 let mockTold = true;
+let mockFocused = true;
+let mockLeave: () => void = () => undefined;
 let mockComeBack: () => void = () => undefined;
 const mockRouter = { push: jest.fn(), back: jest.fn() };
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
+  useNavigation: () => ({ isFocused: () => mockFocused }),
   useLocalSearchParams: () => ({ id: 'mina-id' }),
   useFocusEffect: (effect: () => void | (() => void)) => {
     const { useEffect, useState } = jest.requireActual('react');
     const [visit, setVisit] = useState(0);
     mockComeBack = () => setVisit((count: number) => count + 1);
-    useEffect(() => (mockTold || visit ? effect() : undefined), [effect, visit]);
+    useEffect(() => {
+      if (!mockTold && !visit) return;
+      const leave = effect();
+      mockLeave = () => leave?.();
+      return mockLeave;
+    }, [effect, visit]);
   },
 }));
 jest.mock('@/lib/supabase', () => ({ supabase: {} }));
@@ -42,6 +50,7 @@ let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
   mockTold = true;
+  mockFocused = true;
   Object.values(mocked).forEach((mock) => jest.isMockFunction(mock) && mock.mockReset());
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 });
@@ -75,6 +84,26 @@ describe('Hall welcome', () => {
     mocked.fetchWelcome.mockResolvedValue(null);
     await render(<HallScreen />);
     expect(mocked.fetchWelcome).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask twice when it is told a moment after opening', async () => {
+    mockTold = false;
+    mocked.fetchWelcome.mockReturnValue(new Promise(() => undefined));
+    await render(<HallScreen />);
+    await act(async () => mockComeBack());
+    expect(mocked.fetchWelcome).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again when the app comes back, but only while it is in front', async () => {
+    const listen = jest.spyOn(AppState, 'addEventListener');
+    mocked.fetchWelcome.mockResolvedValue(null);
+    await render(<HallScreen />);
+    const appReturns = () => act(async () => listen.mock.calls.at(-1)?.[1]('active'));
+    await appReturns();
+    expect(mocked.fetchWelcome).toHaveBeenCalledTimes(2);
+    mockLeave();
+    await appReturns();
+    expect(mocked.fetchWelcome).toHaveBeenCalledTimes(2);
   });
 
   it('takes no for an answer', async () => {
@@ -288,6 +317,18 @@ describe('One member', () => {
     await confirm();
     expect(mocked.blockMember.mock.calls).toEqual([['mina-id']]);
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not leave another page when the block is answered late', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    let answer: (result: 'blocked') => void = () => undefined;
+    mocked.blockMember.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-block'));
+    await confirm();
+    mockFocused = false;
+    await act(async () => answer('blocked'));
+    expect(mockRouter.back).not.toHaveBeenCalled();
   });
 
   it('stays when the block did not go through', async () => {

@@ -1,4 +1,4 @@
-import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
+import { admin, callerFrom, guarded, json, logFailure, readBody } from '../_shared/http.ts';
 import { photos, sweepLater } from '../_shared/photos.ts';
 
 // Short-lived links to the caller's own photos (docs/data-model.md, Storage).
@@ -14,7 +14,7 @@ const MAX_IDS = 50;
 // viewable_photos leaves two minutes before a cutoff: this, the link's 60 seconds, and a margin.
 const MAX_SIGNING_MS = 30_000;
 
-Deno.serve(async (req) => {
+Deno.serve(guarded('photo_urls', async (req) => {
   const caller = await callerFrom(req);
   if (!caller) return json(401, { error: 'unauthorized' });
   const body = await readBody(req, 4096);
@@ -52,4 +52,4 @@ Deno.serve(async (req) => {
   } finally {
     sweepLater();
   }
-});
+}));

@@ -33,7 +33,7 @@ None.
 ## Tests added
 | Test | Covers |
 |---|---|
-| `25_friends` (157) | Access, search, requests, blocks, reports, the welcome offer, limits and account deletion |
+| `25_friends` (158) | Access, search, requests, blocks, reports, the welcome offer, limits and account deletion |
 | `26_friends_races` (29) | Two people at the same moment: both asking, accept against block, cancel against accept, both blocking, block against report, and each against deleting an account |
 | `migrations.mjs` | Members from before the upgrade become friends, and nothing of theirs is lost |
 | Jest `friends/` | Every screen, including lost answers and failures |
@@ -371,5 +371,130 @@ The original expired-account case is fixed. The new client test distinguishes a 
 - **Tests:** The changed mutual-block expectations reflect the intended behaviour change. The migration preservation checks are stronger, and the default-outfit assertion has been restored. I found no other weakening of retained behaviour. The new `close_welcome` helper is also missing from the private-helper permission assertion at `supabase/tests/25_friends.test.sql:47–49`, although its public execution privilege is explicitly revoked in the migration.
 
 **Verification limits** — This was a read-only source review. I changed nothing, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour and concurrency outcomes remain unverified.
+
+Verdict: blockers 0
+
+## Blocker found by the simulator test · 24 Dec 2026
+**A new member wasn't offered San when they first reached Hall.** They would have seen the offer only after leaving Hall and coming back. That breaks a main feature in normal use, so it is a blocker under San's rule.
+
+- **Cause:** the app loads the offer when it is told the screen has come to the front. When somebody lands on Hall straight from joining, that never happens. The screen tests faked that signal, and so missed it. `e2e/welcome_offer.yaml` caught it on its first full run.
+- **Fix:** opening the screen counts too (`src/features/friends/useLoaded.ts`). A new screen test fails on the old code and passes now.
+
+## Codex review 3 · 24 Dec 2026
+Codex read `ce92d84...HEAD`, including the blocker's fix, in a read-only sandbox. **Verdict: blockers 0.** The six fixes below came after it and weren't reviewed again, because none was for a blocker.
+
+### Replies
+| # | Finding | Blocker? | Why | What I did |
+|---|---|---|---|---|
+| 1 | Opening a screen can load twice | No | One extra request. Only a failed second one would matter | The first load is reused, with a test |
+| 2 | Screens behind the one in front also reload when the app comes back | No | Extra requests only | Only the screen in front reloads, with a test |
+| 3 | A block answered late can close another page | No | The right person is blocked. Needs a slow connection and moving on | It goes back only if the page is still in front, with a test |
+| 4 | A slow look for deleted-photo notices can remove a newer notice (from 02b) | No | The notice comes back at the next look | A slow answer never replaces a later one, with a test |
+| 5 | Three photo functions answer an Auth outage without their usual error reply | No | The app says it failed either way | They now answer 500 and log only the step and code |
+| 6 | The test for an account being deleted no longer checks the answer | No | A test gap | Restored |
+
+### Codex's reply, word for word
+#### Blockers
+
+None found. The mount fallback in `useLoaded` addresses the simulator failure that prevented new members from seeing the welcome offer. I found no other demonstrated failure meeting San’s blocker criteria.
+
+#### Not blockers
+
+#### 1. Opening a screen can trigger two loads
+
+**Files** `src/features/friends/useLoaded.ts:27–44`, `src/features/friends/__tests__/screens.test.tsx:20–24`
+
+The installed Expo Router implementation initially has no optional navigation object and obtains it in a subsequent effect. The mount fallback can therefore start a request before the focus effect becomes available. The focus effect then starts another request.
+
+The second request supersedes the first. If the first succeeds and the second fails, Hall can still show no welcome offer.
+
+The new “asks once on opening” test misses this ordering because its mock delivers focus immediately.
+
+- **Likelihood** — High for duplicate requests among 100 members. Low for a consequential failure.
+- **Confidence** — High, based on the installed Expo Router source.
+- **Reproduced** — No. Static execution trace.
+- **Suggested change** — Coalesce the mount load and initial focus load while preserving subsequent refocus loads. Test delayed initial focus as well as missing and immediate focus.
+
+#### 2. Backgrounded screens now reload unnecessarily
+
+**File** `src/features/friends/useLoaded.ts:38–44`
+
+A member opens Friends, visits another member’s page, switches to Log, backgrounds the app and returns. Every mounted screen using `useLoaded` receives the active event, including screens behind the current one.
+
+This creates unnecessary requests and can cause another reload when the member actually returns to those screens.
+
+- **Likelihood** — High among 100 members.
+- **Confidence** — High.
+- **Reproduced** — No. Traced listener registration and cleanup.
+- **Suggested change** — Keep the mount fallback, but limit foreground refreshes to the visible screen. Test foregrounding with multiple mounted screens.
+
+#### 3. A late block response can navigate away from the wrong screen
+
+**Files** `app/(tabs)/me/person/[id].tsx:48–50,59–63`, `src/features/friends/useAction.ts:19–24`
+
+A member confirms a block on a slow connection, navigates back manually and opens another person’s page. The original block succeeds and its completion callback calls `router.back()` against the current navigation state.
+
+The correct person is blocked, but the member can be unexpectedly taken away from the page they are now using.
+
+- **Likelihood** — Low among 100 members. Requires navigation during an outstanding block.
+- **Confidence** — High in the unguarded callback, medium in the resulting navigation.
+- **Reproduced** — No.
+- **Suggested change** — Only navigate back if the originating person screen is still mounted and focused. Test a delayed successful block after leaving that screen.
+
+#### 4. An older Log notice request can overwrite a newer answer
+
+**File** `src/features/log/PhotoNotices.tsx:29–48`
+
+A member opens Log while a privacy check is finishing. The initial notice request is slow. The five-second follow-up finds a deleted photo and displays its notice. The earlier request then returns an empty list and removes that notice.
+
+The deletion remains recorded on the server. A subsequent refresh can restore the notice, but the member temporarily loses the explanation and Retake button.
+
+This is an existing issue found while checking the other focus-dependent screens.
+
+- **Likelihood** — Low among 100 members, especially on unreliable connections.
+- **Confidence** — High.
+- **Reproduced** — No. Traced overlapping requests.
+- **Suggested change** — Give each lookup a sequence number and discard superseded answers, as `useLoaded` already does. Test responses arriving out of order.
+
+#### 5. Three Edge Functions now allow Auth exceptions to escape their error handlers
+
+**Files** `supabase/functions/_shared/http.ts:39–45`, `supabase/functions/save-tray/index.ts:50`, `supabase/functions/delete-tray/index.ts:18`, `supabase/functions/photo-urls/index.ts:18`
+
+When Auth returns a temporary failure, `callerFrom` now throws. These three functions call it before entering their existing `try` blocks.
+
+The member receives a failed operation and can retry. However, the exception bypasses the functions’ controlled error responses and sanitised logging. `join` already handles this correctly.
+
+- **Likelihood** — Very low among 100 members unless Auth experiences an outage.
+- **Confidence** — High.
+- **Reproduced** — No.
+- **Suggested change** — Move caller verification inside each function’s error handler. Add handler-level tests for invalid credentials, rate limiting and temporary Auth failures.
+
+#### 6. The frozen-account regression test loses one assertion
+
+**File** `supabase/tests/25_friends.test.sql:210–213`
+
+The revised test correctly executes the unblock operation before inspecting the specific block row. This fixes the previous ineffective database-state check.
+
+However, it discards the operation’s return value. A future change returning an unexpected result for a frozen account would now pass this particular test.
+
+- **Likelihood** — Very low member impact. This is a regression-coverage gap.
+- **Confidence** — High.
+- **Reproduced** — No. Compared the old and new assertions.
+- **Suggested change** — Assert the `unblocked` response separately, then retain the new specific-row assertion.
+
+#### Other checks
+
+| Area | Assessment |
+|---|---|
+| Welcome offer | Mount fallback addresses the reported failure. Successful answers hide the offer immediately. |
+| Account switching | Protected navigation and user-ID matching prevent ordinary sign-out and sign-in from retaining the previous member’s screens. No cross-account disclosure found. |
+| Log focus handling | Calendar, day, tray, photo links, notices and polling still depend on focus. I found no equivalent normal navigation path demonstrating Hall’s missed initial focus. |
+| Duplicate actions | The synchronous `running` guard prevents repeated submission within a screen. Blocked-member report forms use the correct member ID. |
+| Welcome transaction | The post-lock setting check and row lock address review 2’s configuration race. |
+| Auth classification | The installed Auth client represents a missing session as HTTP 400. The helper handles that case and distinguishes ordinary temporary failures. No demonstrated incorrect session retention or sign-out found. |
+| Migration test | Removing `profiles.created_at` is justified because the profiles table has no such column. The remaining member-preservation checks are intact. |
+| Maestro changes | The variable changes and additional Me-tab tap retain the existing behavioural assertions. |
+
+**Verification limits** — Read-only review of `ce92d84...HEAD`, excluding `docs/reviews/slice-03.md`. I changed nothing, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour remains unverified.
 
 Verdict: blockers 0

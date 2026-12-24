@@ -11,9 +11,12 @@ export function useLoaded<T>(load: () => Promise<T>) {
   const [data, setData] = useState<T | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const latest = useRef(0);
+  const loading = useRef(false);
+  const inFront = useRef(true);
 
   const reload = useCallback(async () => {
     const mine = ++latest.current;
+    loading.current = true;
     try {
       const next = await load();
       if (mine !== latest.current) return;
@@ -21,13 +24,19 @@ export function useLoaded<T>(load: () => Promise<T>) {
       setFailed(false);
     } catch {
       if (mine === latest.current) setFailed(true);
+    } finally {
+      if (mine === latest.current) loading.current = false;
     }
   }, [load]);
 
   useFocusEffect(
     useCallback(() => {
-      void reload();
+      inFront.current = true;
+      // The load that opening started will do.
+      if (!loading.current) void reload();
       return () => {
+        inFront.current = false;
+        loading.current = false;
         latest.current += 1;
       };
     }, [reload]),
@@ -38,7 +47,7 @@ export function useLoaded<T>(load: () => Promise<T>) {
   useEffect(() => {
     if (latest.current === 0) void reload();
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void reload();
+      if (state === 'active' && inFront.current) void reload();
     });
     return () => subscription.remove();
   }, [reload]);

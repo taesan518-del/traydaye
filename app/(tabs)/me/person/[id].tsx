@@ -1,4 +1,4 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
 
@@ -20,6 +20,7 @@ import { Body, Button, ErrorText, Loading, Screen } from '@/lib/ui';
 /** One member: ask, answer, cancel or remove, and report or block. */
 export default function PersonScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: person, failed, reload } = useLoaded(useCallback(() => fetchPerson(id), [id]));
   const { run, busy, error } = useAction(reload);
@@ -46,7 +47,8 @@ export default function PersonScreen() {
   );
 
   const leave = (result: string) => {
-    if (result === 'blocked') router.back();
+    // Unless the member has already gone somewhere else.
+    if (result === 'blocked' && navigation.isFocused()) router.back();
   };
 
   function confirmRemove() {

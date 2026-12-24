@@ -1,7 +1,7 @@
 import { decodeBase64 } from 'jsr:@std/encoding@1/base64';
 
 import { isDisplayablePhoto } from '../_shared/drawable.ts';
-import { admin, callerFrom, json, logFailure, readBody, url } from '../_shared/http.ts';
+import { admin, callerFrom, guarded, json, logFailure, readBody, url } from '../_shared/http.ts';
 import { MAX_PHOTO_BYTES } from '../_shared/jpeg.ts';
 import { removePhotos, settle, storePhoto, sweepLater } from '../_shared/photos.ts';
 
@@ -46,7 +46,7 @@ function realDate(value: unknown): string | null {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value) ? value : null;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(guarded('save_tray', async (req) => {
   const caller = await callerFrom(req);
   if (!caller) return json(401, { error: 'unauthorized' });
 
@@ -128,4 +128,4 @@ Deno.serve(async (req) => {
   } finally {
     sweepLater();
   }
-});
+}));

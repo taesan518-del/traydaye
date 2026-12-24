@@ -1,6 +1,6 @@
 -- Finding members, friend requests, blocking, reporting and the welcome offer.
 begin;
-select plan(157);
+select plan(158);
 delete from auth.users;
 \set a '00000000-0000-0000-0000-0000000000a1'
 \set b '00000000-0000-0000-0000-0000000000b2'
@@ -209,8 +209,8 @@ select pg_temp.on(:'c', 'report_member', :'d', ', ''other''');
 select pg_temp.on(:'a', 'unblock_member', :'c');
 select pg_temp.on(:'c', 'block_member', :'a');
 select public.begin_account_deletion(:'c');
-select pg_temp.on(:'c', 'unblock_member', :'a');
-select is((select count(*)::int from public.blocks where blocker_id = :'c' and blocked_id = :'a'), 1, 'an account being deleted cannot unblock');
+select is(pg_temp.on(:'c', 'unblock_member', :'a'), 'unblocked', 'an account being deleted is told nothing special');
+select is((select count(*)::int from public.blocks where blocker_id = :'c' and blocked_id = :'a'), 1, 'and cannot unblock');
 select is(pg_temp.find(:'b', 'omar'), '', 'an account being deleted cannot be found');
 select is(pg_temp.lists(:'b'), 'friends: received: sent:', 'and is in no list');
 select is(pg_temp.on(:'b', x, :'c'), 'not_found', 'or by ' || x) from unnest(array['send_friend_request', 'block_member']) x;

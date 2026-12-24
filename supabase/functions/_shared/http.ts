@@ -45,6 +45,18 @@ export async function callerFrom(req: Request): Promise<User | null> {
   throw error;
 }
 
+/** Answers 500, and logs only the step and code, if anything the handler doesn't catch goes wrong. */
+export function guarded(step: string, handler: (req: Request) => Promise<Response>) {
+  return async (req: Request): Promise<Response> => {
+    try {
+      return await handler(req);
+    } catch (error) {
+      logFailure(step, error);
+      return json(500, { error: 'server_error' });
+    }
+  };
+}
+
 /** Reads a small JSON object body, or returns null. */
 export async function readBody(req: Request, maxBytes = 2048): Promise<Record<string, unknown> | null> {
   if (req.method !== 'POST') return null;
