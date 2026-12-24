@@ -125,7 +125,7 @@ export default function PersonScreen() {
               onPress={() => void onReport(reason)}
             />
           ))}
-          <Button title="Don’t report" kind="secondary" testID="report-cancel" onPress={() => setReporting(false)} />
+          <Button title="Don’t report" kind="secondary" testID="report-cancel" disabled={busy !== null} onPress={() => setReporting(false)} />
         </>
       ) : (
         <Button

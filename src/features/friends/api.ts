@@ -30,8 +30,8 @@ export const cancelRequest = (id: string) => call<Outcome>('cancel_friend_reques
 export const removeFriend = (id: string) => call<Outcome>('remove_friend', { p_other: id });
 
 export const fetchWelcome = () => call<Person | null>('welcome_offer');
-export const answerWelcome = (accept: boolean) =>
-  call<'friends' | 'declined' | 'answered' | 'not_found'>('answer_welcome', { p_accept: accept });
+export const answerWelcome = (id: string, accept: boolean) =>
+  call<'friends' | 'declined' | 'answered' | 'not_found'>('answer_welcome', { p_person: id, p_accept: accept });
 
 export const blockMember = (id: string) => call<'blocked' | 'not_found'>('block_member', { p_other: id });
 export const unblockMember = (id: string) => call<'unblocked'>('unblock_member', { p_other: id });

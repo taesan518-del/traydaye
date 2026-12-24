@@ -79,6 +79,13 @@ describe('joinTrayDaye', () => {
     mockInvoke.mockResolvedValueOnce(httpError(500));
     await expect(joinTrayDaye(names)).rejects.toBeInstanceOf(FunctionsHttpError);
   });
+
+  it('says to sign in again when the session is refused, and only then', async () => {
+    mockInvoke.mockResolvedValueOnce(httpError(401));
+    await expect(joinTrayDaye(names)).resolves.toBe('email_unverified');
+    mockInvoke.mockResolvedValueOnce({ data: null, error: new FunctionsFetchError(new Error('offline')) });
+    await expect(joinTrayDaye(names)).rejects.toThrow();
+  });
 });
 
 describe('deleteAccount (Codex finding 3)', () => {

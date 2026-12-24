@@ -1,6 +1,6 @@
 -- Open sign-up: a confirmed email, a first and last name and a username nobody else has.
 begin;
-select plan(46);
+select plan(47);
 delete from auth.users;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'one@join.example.test', now(), 'authenticated', 'authenticated'),
@@ -58,6 +58,7 @@ select is((select first_name || '|' || last_name || '|' || username from public.
 select is((select count(*)::int from public.analytics_delivery where actor_id = :'a' and event = 'sign_up'), 1, 'with one sign_up event');
 select results_eq(format('select app_version::text, platform::text, delivered_at is null from public.analytics_delivery where actor_id = %L', :'a'), $$values ('1.0.0', 'ios', true)$$,
   'which names the build and platform and is still to be delivered');
+select is((select outfit from public.profiles where id = :'a'), '{}'::jsonb, 'and the default outfit');
 select is(pg_temp.join(:'a', 'Other', 'Name', 'other_name'), 'already_member', 'joining again changes nothing');
 select is((select username from public.profiles where id = :'a'), 'mina_lee9', 'not even the username');
 select is(pg_temp.join(:'b', 'Zoë', 'Nguyễn', 'MINA_lee9'), 'username_taken', 'a taken username is refused, whatever its case');

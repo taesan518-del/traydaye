@@ -1,7 +1,7 @@
 -- Two people acting on each other at the same moment. The sessions commit, so the test uses random
 -- IDs and removes what it created. In each case x goes first and holds; y must wait for it.
 begin;
-select plan(27);
+select plan(29);
 create extension if not exists dblink with schema extensions;
 create temp table ctx as select gen_random_uuid() as a, gen_random_uuid() as b;
 select extensions.dblink_connect(c, format('host=%s port=%s dbname=%s user=postgres password=postgres',
@@ -62,7 +62,12 @@ select is(x || ' ' || y || ' ' || pg_temp.rows(), 'none not_found none', 'and is
 select pg_temp.fresh(); truncate r;
 insert into r select x.* from ctx, pg_temp.race(a, format('public.block_member(%L)', b), b, format('public.block_member(%L)', a)) x;
 select is(waited, 1, 'both block at once: the second waits') from r;
-select is(x || ' ' || y, 'blocked blocked', 'and both hold') from r;
+select is(x || ' ' || y, 'blocked not_found', 'and finds nobody') from r;
+
+select pg_temp.fresh(); truncate r;
+insert into r select x.* from ctx, pg_temp.race(a, format('public.block_member(%L)', b), b, format('public.report_member(%L, ''other'')', a)) x;
+select is(waited, 1, 'block, then report: the report waits') from r;
+select is(x || ' ' || y, 'blocked not_found', 'and finds nobody') from r;
 
 select pg_temp.fresh(true); truncate r;
 insert into r select x.* from ctx, pg_temp.race(a, format('public.begin_account_deletion(%L)', a), b, format('public.answer_friend_request(%L, true)', a)) x;
@@ -79,13 +84,13 @@ select is(pg_temp.q('setup', format('select count(*)::text from public.friendshi
 create temp table was as select pg_temp.q('setup', 'select user_id::text from private.welcome_friend') as san;
 select pg_temp.fresh(); truncate r;
 select extensions.dblink_exec('setup', format('insert into private.welcome_friend (user_id) values (%L) on conflict (only_row) do update set user_id = excluded.user_id', b)) from ctx;
-insert into r select x.* from ctx, pg_temp.race(a, 'public.answer_welcome(true)', a, 'public.answer_welcome(true)') x;
+insert into r select x.* from ctx, pg_temp.race(a, format('public.answer_welcome(%L, true)', b), a, format('public.answer_welcome(%L, true)', b)) x;
 select is(waited, 1, 'yes tapped twice: the second waits') from r;
 select is(x || ' ' || y || ' ' || pg_temp.rows(), 'friends answered accepted', 'one answer, one friendship') from r;
 select pg_temp.q('setup', format('delete from public.friendships where requester_id = %L returning 1::text', a)) from ctx;
 select extensions.dblink_exec('setup', format('update public.profiles set welcome_answered_at = null where id = %L', a)) from ctx;
 truncate r;
-insert into r select x.* from ctx, pg_temp.race(b, format('public.block_member(%L)', a), a, 'public.answer_welcome(true)') x;
+insert into r select x.* from ctx, pg_temp.race(b, format('public.block_member(%L)', a), a, format('public.answer_welcome(%L, true)', b)) x;
 select is(waited, 1, 'San blocks, then yes: the yes waits') from r;
 select is(x || ' ' || y || ' ' || pg_temp.rows(), 'blocked not_found none', 'and makes nothing') from r;
 

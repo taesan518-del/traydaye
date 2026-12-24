@@ -398,7 +398,7 @@ Built in slice 04. Clients can't read or write `friendships`, `blocks`, `reports
 | `send_friend_request(id)` | `sent`, `received` (they asked first), `friends`, `not_found`, `rate_limited` |
 | `answer_friend_request(id, accept)` | `friends`, `declined`, `not_found` |
 | `cancel_friend_request(id)`, `remove_friend(id)` | what is left: `none` or `friends` |
-| `welcome_offer()`, `answer_welcome(accept)` | San or null; `friends`, `declined`, `answered`, `not_found` |
+| `welcome_offer()`, `answer_welcome(id, accept)` | San or null; `friends`, `declined`, `answered`, `not_found` |
 | `block_member(id)`, `unblock_member(id)`, `my_blocks()` | `blocked`, `unblocked`, the caller's own blocks |
 | `report_member(id, reason)` | `reported`, `not_found`, `invalid_reason`, `rate_limited` |
 
@@ -418,9 +418,10 @@ Requests:
 Limits (`member_limits`): 60 searches a minute, 30 requests an hour and 20 reports an hour for each member.
 
 Welcome offer:
-- San's account is a server-side setting (`welcome_friend`). San sets it in the Supabase SQL editor with `select private.set_welcome_friend('username');`. The app never sends it. Until it is set, nobody sees an offer.
-- `answer_welcome(accept)` works once per member and sets `welcome_answered_at`.
+- San's account is a server-side setting (`welcome_friend`). San sets it in the Supabase SQL editor with `select private.set_welcome_friend('username');`. The app only sends back the ID it was shown, which must still match. Until it is set, nobody sees an offer.
+- `answer_welcome(id, accept)` works once per member and sets `welcome_answered_at`.
 - Yes creates an `accepted` friendship, with the new member as requester. If a request is already waiting between the two, it becomes the friendship. It is refused, and nothing is recorded, if San's account isn't live or a block exists. No creates nothing.
+- A block with San, or a friendship with San that ends, closes an offer still waiting. After that the two need a request.
 
 Reports:
 - One open report for each reporter, person and reason. After San answers it, the same thing can be reported again.
@@ -488,7 +489,7 @@ These run as definer or with the service role. Each reads only what is listed he
 | friend request, answer, cancel, remove, block and unblock | profiles (live status), friendships, blocks | friendships, blocks, member_limits | how the two stand now |
 | `my_connections()`, `member_card(id)`, `my_blocks()`, `welcome_offer()` | profiles, friendships, blocks, San's account setting | nothing | id, name, username and relation |
 | `report_member(id, reason)` | profiles (live status), blocks | reports, member_limits | the outcome |
-| `answer_welcome(accept)` | profiles, friendships, blocks, San's account ID setting | friendships, `welcome_answered_at` | the outcome |
+| `answer_welcome(id, accept)` | profiles, friendships, blocks, San's account ID setting | friendships, `welcome_answered_at` | the outcome |
 | `track` (Edge) | profiles (live status of the caller) | the `hall_visit` outbox row | nothing |
 
 When a friendship ends, that pair's waves, Bites and hall markers are removed internally so they can't reappear if the two become friends again. This cleanup trigger is the only extra DELETE privilege on those three tables.

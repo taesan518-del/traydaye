@@ -56,6 +56,9 @@ try {
       union all select concat_ws(',', event_id, actor_id, event, occurred_at) from public.analytics_delivery
       union all select concat_ws(',', id, name) from storage.objects) x`);
   const before = snapshot();
+  const join = (who, username) => run(`select public.join_traydaye('${who}', 'Alex', 'Lee', '${username}', '1.0.0', 'ios') ->> 'status'`);
+  const members = () => run(`select md5(string_agg(concat_ws(',', id, first_name, last_name, username, outfit, created_at), '|' order by id)) from public.profiles`);
+  let finished;
 
   const added = files.filter((file) => file >= FIRST_NEW);
   added.forEach((file) => {
@@ -68,7 +71,16 @@ try {
       run(`insert into public.privacy_checks (tray_id, attempt, claimed_at, result, reasons) values ('${tray(6)}', 1, now(), 'unsafe', '{screen}');
         update public.trays set status = 'blocked', next_check_at = null where id = '${tray(6)}'`);
     }
+    if (file.startsWith('20261225001000')) {
+      // One has finished joining before the friends slice arrives.
+      check('one adds a last name and username', join(A, 'alexlee'), 'joined');
+      finished = members();
+    }
     migrate(file);
+    if (file.startsWith('20261225001000')) {
+      check('the friends migration keeps names, usernames and outfits', members(), finished);
+      check('and makes nobody friends', run('select count(*) from public.friendships'), '0');
+    }
   });
   check('an attempt left open on a finished tray is closed', run(`select result from public.privacy_checks where tray_id = '${tray(3)}'`), 'timeout');
   check(`${added.length} new migrations keep every member, tray, photo and event as it was`, snapshot(), before);
@@ -84,10 +96,8 @@ try {
   run(`select public.claim_check(claim), public.finish_check(claim, 'safe', '{}', 'test', 1) from public.privacy_checks where tray_id = '${tray(1)}'`);
   check('and an old photo can pass and be kept', run(`select status from public.trays where id = '${tray(1)}'`), 'private');
   // Members who joined with an invite, after open sign-up
-  check('both are still members, with only their names to finish', run('select string_agg(concat_ws(\' \', first_name, last_name, username), \',\' order by first_name) from public.profiles'), 'Alex,Bea');
-  const join = (who, username) => run(`select public.join_traydaye('${who}', 'Alex', 'Lee', '${username}', '1.0.0', 'ios') ->> 'status'`);
-  check('one adds a last name and username', join(A, 'alexlee'), 'joined');
-  check('which the other cannot take', join(B, 'AlexLee'), 'username_taken');
+  check('both are still members, one with only the names to finish', run('select string_agg(concat_ws(\' \', first_name, last_name, username), \',\' order by first_name) from public.profiles'), 'Alex Lee alexlee,Bea');
+  check('whose username the other cannot take', join(B, 'AlexLee'), 'username_taken');
   check('and has no second sign_up', run(`select count(*) from public.analytics_delivery where actor_id = '${A}' and event = 'sign_up'`), '1');
   check('nothing about invites is left', run(`select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public', 'private') and c.relname ~ 'invite|pending_signups'`), '0');
   check('nor any function that still mentions them', run(`select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prosrc ~ 'cohort_invites|invite_failures|issued_invite|pending_signups|display_name'`), '0');
@@ -98,7 +108,7 @@ try {
   check('then the two can find each other', as(B, `public.search_members('alex') #>> '{people,0,username}'`), 'alexlee');
   check('and become friends', [as(B, `public.send_friend_request('${A}')`), as(A, `public.answer_friend_request('${B}', true)`)], ['sent', 'friends']);
   run(`select private.set_welcome_friend('alexlee')`);
-  check('nobody was made a friend by the upgrade, and an old member can still be offered San', run(`select count(*) from public.profiles where welcome_answered_at is null`), '2');
+  check('members from before the upgrade can still be offered San', run(`select count(*) from public.profiles where welcome_answered_at is null`), '2');
   // Entries from before the upgrade can be retaken: one that failed its check, and one never checked.
   for (const [owner, entry, key] of [[B, tray(6), 7], [A, tray(3), 8]]) {
     const was = run(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${entry}'`);

@@ -10,7 +10,7 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   },
   {
     heading: 'Who can find you',
-    body: 'Every member can find you by your name or username, and see your name, username and avatar. San, who runs TrayDaye, can see members’ names too.',
+    body: 'Every member can find you by your name or username, and see your name, username and avatar, unless one of you has blocked the other. San, who runs TrayDaye, can see members’ names too.',
   },
   {
     heading: 'Friends, blocks and reports',

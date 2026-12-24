@@ -33,8 +33,8 @@ None.
 ## Tests added
 | Test | Covers |
 |---|---|
-| `25_friends` (146) | Access, search, requests, blocks, reports, the welcome offer, limits and account deletion |
-| `26_friends_races` (27) | Two people at the same moment: both asking, accept against block, cancel against accept, both blocking, and each against deleting an account |
+| `25_friends` (157) | Access, search, requests, blocks, reports, the welcome offer, limits and account deletion |
+| `26_friends_races` (29) | Two people at the same moment: both asking, accept against block, cancel against accept, both blocking, block against report, and each against deleting an account |
 | `migrations.mjs` | Members from before the upgrade become friends, and nothing of theirs is lost |
 | Jest `friends/` | Every screen, including lost answers and failures |
 | Maestro `friends_and_block`, `welcome_offer` | The whole path by tapping |
@@ -51,4 +51,191 @@ You need two accounts, on one phone or two.
 
 ## Unsure
 - `not_found` for somebody you could see a moment ago could mean they blocked you or are deleting their account. The app says "This member can't be found" for both.
-- If two people who have blocked or reported each other delete their accounts in the same instant, one deletion may need a second try. The app already asks for one, and the cleanup job finishes it.
+- If two people who have reported each other delete their accounts in the same instant, one deletion may need a second try. The app already asks for one, and the cleanup job finishes it.
+
+## Codex review 1 · 24 Dec 2026
+Codex read `9929538...f061ad5` in a read-only sandbox. **Verdict: blockers 0.**
+
+### Replies
+San's rule: a blocker could realistically happen in normal use, and would show private data, keep a deleted photo, lose data, let someone into another account or break a main feature. All ten were quick, so all ten are fixed.
+
+| # | Finding | Blocker? | Why | What I did |
+|---|---|---|---|---|
+| 1 | Blocking someone back shows that they blocked you, and their name | No | Needs a hand-made request to the server. The name is one they had already seen | Somebody who has blocked you is now `not_found` for blocking too, like somebody who isn't there |
+| 2 | Find members still lists a person just blocked | No | They could no longer be opened or asked, only seen in the old results | It searches again on coming back |
+| 3 | The welcome offer can skip the new request needed after unblocking | No | Only San, and only with an unanswered offer | A block with San, or a friendship with San that ends, closes the offer |
+| 4 | Changing San's account while an offer is on screen adds the wrong person | No | The setting is made once | The app sends back who it showed, and the server refuses anybody else |
+| 5 | An account being deleted can still unblock | No | Nothing is shown | Refused, with a test |
+| 6 | An answered offer can stay on screen if the reload fails | No | A second answer did nothing | Hidden as soon as the answer is taken |
+| 7 | "Don't report" can be tapped while the report is being sent | No | The report still arrives | Disabled while sending |
+| 8 | "Every member can find you" leaves out blocking | No | Wording | Added to the notice and the names screen |
+| 9 | The upgrade test never had a member who had finished joining | No | A test gap | One now finishes first, and names, usernames and "no friendships" are checked straight after |
+| 10 | A refused session on the names screen says "Something went wrong" | No | Very rare, and "Use a different email" works | It now says to enter the email again |
+
+While fixing 1, my own same-moment test failed: when two people block each other at once, the second check used what it had read before waiting. Blocks and reports now look again after the wait, with tests for both. I also restored the test of the default outfit.
+
+### Codex's reply, word for word
+### Slice 04 — Review 1
+
+Reviewed `9929538...HEAD`, including the migration, app screens, tests, documentation and slice 03 review fixes.
+
+### Blockers
+
+None identified under San’s rule.
+
+The database checks for ordinary friendship creation, private tray access and account deletion look sound. I found no evidence that the migration loses existing members or trays, or that friends gain access to private logs.
+
+### Not blockers
+
+#### 1. Blocking someone reveals whether they blocked you
+
+**Files** `supabase/migrations/20261225001000_friends.sql:565–571,598–600,620–623`
+
+Alex blocks Mina. Mina retains Alex’s member ID from an earlier interaction. Although Alex disappears from search, Mina can successfully block Alex and retrieve Alex’s current name and username through `my_blocks()`. A deleted or nonexistent account produces a different result. Reporting also distinguishes a mutual block from a one-way block.
+
+This contradicts the documented promise that hidden and missing members give equivalent answers.
+
+- **Likelihood:** Low among 100 members. Requires deliberate API use or an overlapping interaction.
+- **Confidence:** High.
+- **Reproduced:** No. Confirmed through SQL inspection.
+- **Suggested change:** Prevent reverse blocking from becoming a way to retrieve a hidden profile. Define how mutual blocks should appear in Settings, and test the combined responses for blocked, deleted and nonexistent targets.
+
+#### 2. Find members still shows someone immediately after blocking them
+
+**Files** `app/(tabs)/me/find.tsx:19–37`, `app/(tabs)/me/person/[id].tsx:71–73`
+
+Mina searches for Alex, opens Alex’s page and blocks them. The app goes back to the existing search screen. Its query has not changed, so the search effect does not run again. Alex remains visible until Mina changes the query or leaves the screen.
+
+The server correctly prevents further access. The screen is displaying information Mina already had.
+
+- **Likelihood:** High whenever someone blocks from search.
+- **Confidence:** High.
+- **Reproduced:** No. Traced the navigation and state updates.
+- **Suggested change:** Clear and refresh search results on focus and foregrounding. Add a test that blocks directly from search and checks the unchanged query afterwards.
+
+#### 3. The welcome offer can bypass the fresh-request rule after unblocking
+
+**Files** `supabase/migrations/20261225001000_friends.sql:507–511,527–547,568–570`, `docs/privacy-rules.md:46`
+
+A member leaves San’s welcome offer unanswered. San blocks that member and subsequently unblocks them. Because blocking never retires the outstanding welcome offer, the member can immediately add San without sending a new request.
+
+The privacy rules explicitly require a new request and acceptance after unblocking. The same problem can arise if an ordinary friendship with San ends before the welcome offer has been answered.
+
+- **Likelihood:** Very low among 100 members. Requires San and an unanswered offer.
+- **Confidence:** High.
+- **Reproduced:** No. Traced the database transitions.
+- **Suggested change:** Retire the relevant outstanding offer when a block is created or an existing friendship with San ends. Test both directions of blocking, followed by unblocking and answering the offer.
+
+#### 4. An outstanding welcome offer can add the wrong account
+
+**Files** `src/features/friends/api.ts:32–34`, `src/features/friends/WelcomeOffer.tsx:17–23`, `supabase/migrations/20261225001000_friends.sql:516–531`
+
+The phone displays San’s account. Before the member taps Add, the dashboard setting changes to another account. The answer contains only a Boolean, so the database creates a friendship with the newly configured account.
+
+The member never agreed to that person.
+
+- **Likelihood:** Very low. Requires changing the server setting while an offer is displayed.
+- **Confidence:** High.
+- **Reproduced:** No. Confirmed by comparing the request and database function.
+- **Suggested change:** Include the displayed account ID in the answer and verify it against the locked server setting. Reject an outdated offer and reload it.
+
+#### 5. An account being deleted can still remove blocks
+
+**File** `supabase/migrations/20261225001000_friends.sql:584–586`
+
+After account deletion begins, an existing session calls `unblock_member`. `hold_pair()` returns false because the account is frozen, but the function ignores that result and executes the deletion anyway.
+
+The account is already hidden and its blocks will eventually cascade away, so I found no resulting exposure of private data. It nevertheless violates the freeze rule.
+
+- **Likelihood:** Very low. Requires a second device or an outstanding request during deletion.
+- **Confidence:** High.
+- **Reproduced:** No. Confirmed by SQL inspection.
+- **Suggested change:** Perform the deletion only when `hold_pair()` succeeds. Add a pgTAP assertion that a frozen caller cannot change an existing block.
+
+#### 6. A completed welcome answer can remain actionable on screen
+
+**Files** `src/features/friends/WelcomeOffer.tsx:10–12,23–31`, `src/features/friends/useLoaded.ts:16–23`, `src/features/friends/useAction.ts:20–29`
+
+A member taps Add San. The database accepts the answer, but the subsequent reload fails. The previous offer remains visible because `useLoaded` retains its data and `WelcomeOffer` ignores `failed`. The buttons become available again.
+
+The database correctly prevents a second friendship, but the member can reasonably believe their answer was lost.
+
+- **Likelihood:** Low, though plausible on an unreliable connection.
+- **Confidence:** High.
+- **Reproduced:** No. Traced the success and reload-failure paths.
+- **Suggested change:** Hide an acknowledged offer immediately. Distinguish an unsuccessful answer from a successful answer followed by a failed refresh.
+
+#### 7. “Don’t report” remains available after submission
+
+**File** `app/(tabs)/me/person/[id].tsx:75–79,117–128`
+
+A member chooses a report reason, then taps Don’t report while the network request is outstanding. The reason buttons are disabled, but the cancellation button remains active. It closes the form without cancelling the submitted report. San can still receive it.
+
+- **Likelihood:** Low, particularly on a slow connection.
+- **Confidence:** High.
+- **Reproduced:** No. Confirmed through component inspection.
+- **Suggested change:** Disable Don’t report while submission is outstanding and make the submitting state clear.
+
+#### 8. The privacy notice omits the blocking exception
+
+**Files** `src/features/privacy/notice.ts:12–17`, `src/features/auth/messages.ts:15`
+
+The notice and onboarding message say every member can find you. Blocking deliberately makes that untrue, and neither statement explains the exception.
+
+The new descriptions of report visibility, private logs and report retention otherwise agree with the implementation I reviewed.
+
+- **Likelihood:** Every member who reads the notice encounters the wording. Actual confusion is less likely.
+- **Confidence:** High.
+- **Reproduced:** Confirmed by comparing the text with the database rules.
+- **Suggested change:** Say that members can find each other unless either person has blocked the other.
+
+#### 9. The migration test never upgrades a completed slice 03 profile
+
+**File** `e2e/api/migrations.mjs:61–73,89–101`
+
+The migration test creates legacy invite profiles, applies all subsequent migrations, and only then completes their names and usernames. A regression that damaged usernames or last names already populated before slice 04 could therefore escape this test.
+
+The assertion describing automatic friendship creation also checks only `welcome_answered_at`, after the test has deliberately created a friendship.
+
+- **Likelihood:** No data loss apparent in this migration. Future regression risk affects every existing member.
+- **Confidence:** High.
+- **Reproduced:** Confirmed by inspecting the test sequence.
+- **Suggested change:** Complete at least one profile before applying `20261225001000`, snapshot its full identity and existing data, and verify both the snapshot and zero friendships immediately afterwards.
+
+#### 10. The slice 03 expired-session fix misses an earlier rejection
+
+**Files** `supabase/functions/_shared/http.ts:33–38`, `supabase/functions/join/index.ts:63–64`, `src/features/auth/api.ts:69–82`, `app/onboarding.tsx:60–72`
+
+If cleanup removes an unfinished account before the Edge Function verifies its token, the function returns HTTP 401. The client throws and shows the generic failure message. The new recovery branch handles `email_unverified` only when the database function actually runs.
+
+The member still has the existing way to return to email entry.
+
+- **Likelihood:** Very low among 100 members.
+- **Confidence:** High in the error-handling gap, medium in its frequency.
+- **Reproduced:** No. Traced the Edge Function and client paths.
+- **Suggested change:** Handle a confirmed invalid onboarding session separately from network failures and test the 401 path through the provider.
+
+### Tests and slice 03 fixes
+
+**I found no weakening of an existing slice 03 assertion protecting behaviour that slice 04 retains.** The removed friend-code assertions correspond to the intentionally removed field. The other fixture changes I inspected remove obsolete friend-code dependencies.
+
+There are some remaining coverage qualifications.
+
+| Area | Review result |
+|---|---|
+| Friend requests and pair uniqueness | Covered, including simultaneous requests and acceptance against blocking |
+| Private logs | Explicit accepted-friend denial assertion in `supabase/tests/25_friends.test.sql:108–109` |
+| Block privacy | Missing combined-response and stale-search cases described above |
+| Concurrency | Useful two-session tests, but no comprehensive coverage of unblock, decline, removal and welcome interactions |
+| Migration preservation | Existing trays and legacy members covered, completed slice 03 profiles missing |
+| Slice 03 service permissions | Restored in `supabase/tests/03_service_only.test.sql` |
+| Slice 03 first-name preservation | Preserved in the replacement joining function and regression tests |
+| Slice 03 sign-up analytics | Build, platform and undelivered-state assertions retained |
+| Slice 03 default outfit | The earlier explicit new-profile default assertion still appears absent from `supabase/tests/02_join.test.sql:54–62`. This is a pre-existing coverage gap |
+| Slice 03 expired onboarding | Improved, with the remaining 401 case above |
+
+The replacement `join_traydaye` preserves the important verification, account locking, username uniqueness, legacy-name preservation and single-sign-up-event behaviour. I found no unsafe definer search path, newly exposed private table, or new personal-data logging in the reviewed implementation.
+
+**Verification limits:** This was a read-only source review. I changed no files, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour, race outcomes and hosted configuration remain unverified. The non-blocking findings are candidates for `docs/before-launch.md`.
+
+Verdict: blockers 0

@@ -77,7 +77,11 @@ export async function joinTrayDaye(names: Names): Promise<JoinResult> {
       platform: Platform.OS,
     },
   });
-  if (error) throw error;
+  if (error) {
+    // The account behind this session is gone, or the session is: signing in again is the way on.
+    if (httpStatus(error) === 401) return 'email_unverified';
+    throw error;
+  }
   if (!data?.status || !JOIN_RESULTS.includes(data.status)) throw new Error('join returned no answer');
   return data.status;
 }

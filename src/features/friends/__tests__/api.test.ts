@@ -14,7 +14,7 @@ it.each([
   ['cancel_friend_request', { p_other: 'x' }, () => api.cancelRequest('x')],
   ['remove_friend', { p_other: 'x' }, () => api.removeFriend('x')],
   ['welcome_offer', undefined, api.fetchWelcome],
-  ['answer_welcome', { p_accept: true }, () => api.answerWelcome(true)],
+  ['answer_welcome', { p_person: 'x', p_accept: true }, () => api.answerWelcome('x', true)],
   ['block_member', { p_other: 'x' }, () => api.blockMember('x')],
   ['unblock_member', { p_other: 'x' }, () => api.unblockMember('x')],
   ['my_blocks', undefined, api.fetchBlocked],

@@ -1,5 +1,5 @@
-import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
 
 import { searchMembers, type SearchResult } from '@/features/friends/api';
 import { LOAD_FAILED, NOBODY_FOUND, SEARCH_HINT, SLOW_DOWN } from '@/features/friends/messages';
@@ -16,19 +16,23 @@ export default function FindScreen() {
   const wanted = query.trim();
   const longEnough = wanted.replace(/^@+/, '').length >= 2;
 
-  useEffect(() => {
-    if (!longEnough) return;
-    let active = true;
-    const timer = setTimeout(() => {
-      searchMembers(wanted)
-        .then((result) => active && setAnswer({ query: wanted, result }))
-        .catch(() => active && setAnswer({ query: wanted, result: 'failed' }));
-    }, PAUSE_MS);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [wanted, longEnough]);
+  // Also searches again on coming back, because the person just looked at may now be blocked.
+  useFocusEffect(
+    useCallback(() => {
+      if (!longEnough) return;
+      let active = true;
+      const timer = setTimeout(() => {
+        searchMembers(wanted)
+          .then((result) => active && setAnswer({ query: wanted, result }))
+          .catch(() => active && setAnswer({ query: wanted, result: 'failed' }));
+      }, PAUSE_MS);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+        setAnswer(null);
+      };
+    }, [wanted, longEnough]),
+  );
 
   // Never show the answer to something else than what is typed.
   const result = longEnough && answer?.query === wanted ? answer.result : null;

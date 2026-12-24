@@ -10,11 +10,17 @@ import * as api from '../api';
 import type { Person } from '../api';
 import { ACTION_FAILED, LOAD_FAILED, NOBODY_FOUND, PERSON_GONE, REPORTED, SEARCH_HINT, SLOW_DOWN } from '../messages';
 
+let mockComeBack: () => void = () => undefined;
 const mockRouter = { push: jest.fn(), back: jest.fn() };
 jest.mock('expo-router', () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => ({ id: 'mina-id' }),
-  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect, useState } = jest.requireActual('react');
+    const [visit, setVisit] = useState(0);
+    mockComeBack = () => setVisit((count: number) => count + 1);
+    useEffect(effect, [effect, visit]);
+  },
 }));
 jest.mock('@/lib/supabase', () => ({ supabase: {} }));
 jest.mock('../api');
@@ -50,7 +56,7 @@ describe('Hall welcome', () => {
     expect(screen.getByText('San Lee')).toBeTruthy();
     expect(screen.getByText(/You can say no/)).toBeTruthy();
     await fireEvent.press(screen.getByTestId('welcome-yes'));
-    expect(mocked.answerWelcome.mock.calls).toEqual([[true]]);
+    expect(mocked.answerWelcome.mock.calls).toEqual([['san-id', true]]);
     expect(screen.queryByTestId('welcome-yes')).toBeNull();
   });
 
@@ -59,7 +65,7 @@ describe('Hall welcome', () => {
     mocked.answerWelcome.mockResolvedValue('declined');
     await render(<HallScreen />);
     await fireEvent.press(screen.getByTestId('welcome-no'));
-    expect(mocked.answerWelcome.mock.calls).toEqual([[false]]);
+    expect(mocked.answerWelcome.mock.calls).toEqual([['san-id', false]]);
     expect(screen.queryByTestId('welcome-no')).toBeNull();
   });
 
@@ -70,6 +76,14 @@ describe('Hall welcome', () => {
     await fireEvent.press(screen.getByTestId('welcome-yes'));
     expect(screen.getByText(ACTION_FAILED)).toBeTruthy();
     expect(screen.getByTestId('welcome-yes')).toBeTruthy();
+  });
+
+  it('does not ask again when the answer arrived but the reload failed', async () => {
+    mocked.fetchWelcome.mockResolvedValueOnce(person('San')).mockRejectedValue(new Error('offline'));
+    mocked.answerWelcome.mockResolvedValue('friends');
+    await render(<HallScreen />);
+    await fireEvent.press(screen.getByTestId('welcome-yes'));
+    expect(screen.queryByTestId('welcome-yes')).toBeNull();
   });
 
   it('shows nothing without an offer, or when it cannot be loaded', async () => {
@@ -143,6 +157,19 @@ describe('Find members', () => {
     expect(screen.queryByText(SEARCH_HINT)).toBeNull();
     await fireEvent.press(screen.getByTestId('person-mina'));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/me/person/[id]', params: { id: 'mina-id' } });
+  });
+
+  it('searches again on coming back, so somebody just blocked is gone', async () => {
+    mocked.searchMembers
+      .mockResolvedValueOnce({ status: 'ok', people: [person('Mina')] })
+      .mockResolvedValue({ status: 'ok', people: [] });
+    await render(<FindScreen />);
+    await typing('min');
+    expect(screen.getByText('Mina Lee')).toBeTruthy();
+    await act(async () => mockComeBack());
+    expect(screen.queryByText('Mina Lee')).toBeNull();
+    await act(async () => jest.advanceTimersByTime(400));
+    expect(screen.getByText(NOBODY_FOUND)).toBeTruthy();
   });
 
   it('never shows a late answer to an earlier search', async () => {
@@ -243,6 +270,15 @@ describe('One member', () => {
     await fireEvent.press(screen.getByTestId('report-patient_info'));
     expect(mocked.reportMember.mock.calls).toEqual([['mina-id', 'patient_info']]);
     expect(screen.getByText(REPORTED)).toBeTruthy();
+  });
+
+  it('cannot be told not to report once the report is on its way', async () => {
+    mocked.fetchPerson.mockResolvedValue(person('Mina'));
+    mocked.reportMember.mockReturnValue(new Promise(() => undefined));
+    await render(<PersonScreen />);
+    await fireEvent.press(screen.getByTestId('person-report'));
+    await fireEvent.press(screen.getByTestId('report-other'));
+    expect(screen.getByTestId('report-cancel')).toBeDisabled();
   });
 
   it('does not thank anyone for a report that failed', async () => {

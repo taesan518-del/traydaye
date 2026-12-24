@@ -1,6 +1,6 @@
 -- Finding members, friend requests, blocking, reporting and the welcome offer.
 begin;
-select plan(146);
+select plan(157);
 delete from auth.users;
 \set a '00000000-0000-0000-0000-0000000000a1'
 \set b '00000000-0000-0000-0000-0000000000b2'
@@ -50,7 +50,7 @@ select is((select count(*)::int from pg_proc p where p.pronamespace = 'private':
 set local role anon;
 select throws_ok('select public.' || x, '42501', null, 'signed out: ' || x) from unnest(array[
   'search_members(''mina'')', 'member_card(null)', 'my_connections()', 'send_friend_request(null)', 'answer_friend_request(null, true)', 'cancel_friend_request(null)',
-  'remove_friend(null)', 'welcome_offer()', 'answer_welcome(true)', 'block_member(null)', 'unblock_member(null)', 'my_blocks()', 'report_member(null, ''other'')']) x;
+  'remove_friend(null)', 'welcome_offer()', 'answer_welcome(null, true)', 'block_member(null)', 'unblock_member(null)', 'my_blocks()', 'report_member(null, ''other'')']) x;
 reset role;
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"00000000-0000-0000-0000-0000000000a1","role":"authenticated"}';
@@ -138,10 +138,10 @@ select is(jsonb_array_length(pg_temp.go(:'a', 'public.my_blocks()')::jsonb), 3, 
 select is(pg_temp.go(:'b', 'public.my_blocks()'), '[]', 'Mina is not told');
 select is(pg_temp.on(:'b', 'unblock_member', :'a'), 'unblocked', 'Mina unblocking');
 select is(pg_temp.find(:'b', 'alex'), '', 'does not lift Alex''s block');
-select is(pg_temp.on(:'b', 'block_member', :'a'), 'blocked', 'Mina blocks Alex too');
+select is(pg_temp.on(:'b', x, :'a', m), pg_temp.on(:'b', x, '00000000-0000-0000-0000-00000000dead', m), 'the same answer as for nobody: ' || x)
+from (values ('block_member', ''), ('unblock_member', ''), ('report_member', ', ''other'''), ('send_friend_request', ''), ('answer_friend_request', ', true'), ('cancel_friend_request', ''), ('remove_friend', '')) as v (x, m);
+select is(pg_temp.go(:'b', 'public.my_blocks()'), '[]', 'and trying to block Alex does not bring back their name');
 select is(pg_temp.on(:'a', 'unblock_member', :'b'), 'unblocked', 'Alex unblocks');
-select is(pg_temp.find(:'a', 'mina'), '', 'which leaves Mina''s');
-select pg_temp.on(:'b', 'unblock_member', :'a');
 select is(pg_temp.find(:'a', 'mina') || pg_temp.find(:'b', 'alex'), 'toothfairyalexng', 'with both gone they can find each other');
 select is(pg_temp.lists(:'a'), 'friends: received: sent:', 'and are still not friends');
 select is(pg_temp.on(:'a', 'block_member', :'a'), 'not_found', 'nobody can block themselves');
@@ -160,27 +160,36 @@ select is(pg_temp.on(:'b', 'report_member', :'c', ', ''other'''), 'reported', 'a
 
 -- Welcome offer -----------------------------------------------------------------------------------
 select is(pg_temp.go(:'a', 'public.welcome_offer()'), null, 'no offer until San''s account is set');
-select is(pg_temp.go(:'a', 'public.answer_welcome(true)'), 'not_found', 'and nothing to answer');
+select is(pg_temp.go(:'a', format('public.answer_welcome(%L, true)', :'s')), 'not_found', 'and nothing to answer');
 select throws_ok($$select private.set_welcome_friend('nobody')$$, 'P0001', null, 'a wrong username is noticed');
 select matches(private.set_welcome_friend(' SAN '), '@san ', 'San''s account is set by username');
 select is(pg_temp.go(:'a', 'public.welcome_offer()')::jsonb, jsonb_build_object('id', :'s', 'first_name', 'San', 'last_name', 'Tae', 'username', 'san', 'relation', 'none'), 'San is offered');
 select is(pg_temp.go(:'s', 'public.welcome_offer()'), null, 'but not to San');
 select is(pg_temp.go(:'e', 'public.welcome_offer()'), null, 'or someone who has not finished joining');
 select is((select count(*)::int from public.friendships), 0, 'nobody is a friend without answering');
-select is(pg_temp.go(:'a', 'public.answer_welcome(true)'), 'friends', 'yes');
+select is(pg_temp.go(:'a', format('public.answer_welcome(%L, true)', :'s')), 'friends', 'yes');
 select is(pg_temp.lists(:'s'), 'friends:alexng received: sent:', 'makes the two friends');
 select is((select requester_id from public.friendships), :'a'::uuid, 'with the new member as requester');
-select is(pg_temp.on(:'a', 'remove_friend', :'s') || pg_temp.go(:'a', 'public.answer_welcome(true)'), 'noneanswered', 'a second answer does nothing');
+select is(pg_temp.on(:'a', 'remove_friend', :'s') || pg_temp.go(:'a', format('public.answer_welcome(%L, true)', :'s')), 'noneanswered', 'a second answer does nothing');
 select is(pg_temp.go(:'a', 'public.welcome_offer()') || pg_temp.lists(:'a'), null, 'and there is no second offer');
-select is(pg_temp.go(:'b', 'public.answer_welcome(false)'), 'declined', 'no');
+select is(pg_temp.go(:'b', format('public.answer_welcome(%L, false)', :'s')), 'declined', 'no');
 select is(pg_temp.go(:'b', 'public.welcome_offer()') is null and pg_temp.lists(:'b') = 'friends: received: sent:', true, 'is remembered and makes nothing');
 select pg_temp.on(:'s', 'send_friend_request', :'d');
-select is(pg_temp.go(:'d', 'public.answer_welcome(true)'), 'friends', 'yes to San');
+select is(pg_temp.go(:'d', format('public.answer_welcome(%L, true)', :'s')), 'friends', 'yes to San');
 select is((select status::text from public.friendships), 'accepted', 'also answers a request San has sent');
 select pg_temp.on(:'c', 'block_member', :'s');
 select is(pg_temp.go(:'c', 'public.welcome_offer()'), null, 'no offer across a block');
-select is(pg_temp.go(:'c', 'public.answer_welcome(true)'), 'not_found', 'and no answer');
-select is((select welcome_answered_at from public.profiles where id = :'c'), null, 'nothing is recorded then');
+select is(pg_temp.go(:'c', format('public.answer_welcome(%L, true)', :'s')), 'not_found', 'and no answer');
+select isnt((select welcome_answered_at from public.profiles where id = :'c'), null, 'the offer is closed');
+select pg_temp.on(:'c', 'unblock_member', :'s');
+select is(pg_temp.go(:'c', 'public.welcome_offer()'), null, 'and stays closed after unblocking');
+update public.profiles set welcome_answered_at = null where id = :'c';
+select is(pg_temp.go(:'c', format('public.answer_welcome(%L, true)', :'a')), 'not_found', 'a yes to somebody who is not the one on offer does nothing');
+select is((select welcome_answered_at from public.profiles where id = :'c'), null, 'and leaves the offer open');
+select pg_temp.on(:'s', 'send_friend_request', :'c');
+select pg_temp.on(:'c', 'answer_friend_request', :'s', ', true');
+select pg_temp.on(:'s', 'remove_friend', :'c');
+select is(pg_temp.go(:'c', 'public.welcome_offer()'), null, 'no offer after a friendship with San has ended');
 
 -- Limits ------------------------------------------------------------------------------------------
 update private.member_limits set used = 60, window_start = clock_timestamp() where user_id = :'b' and action = 'search';
@@ -197,7 +206,10 @@ select is((select count(*)::int from information_schema.columns where table_sche
 delete from private.member_limits;
 select pg_temp.on(:'b', 'send_friend_request', :'c'), pg_temp.on(:'c', 'send_friend_request', :'d');
 select pg_temp.on(:'c', 'report_member', :'d', ', ''other''');
+select pg_temp.on(:'a', 'unblock_member', :'c');
+select pg_temp.on(:'c', 'block_member', :'a');
 select public.begin_account_deletion(:'c');
+select is(pg_temp.on(:'c', 'unblock_member', :'a') || (select count(*) from public.blocks where blocker_id = :'c'), 'unblocked1', 'an account being deleted changes nothing');
 select is(pg_temp.find(:'b', 'omar'), '', 'an account being deleted cannot be found');
 select is(pg_temp.lists(:'b'), 'friends: received: sent:', 'and is in no list');
 select is(pg_temp.on(:'b', x, :'c'), 'not_found', 'or by ' || x) from unnest(array['send_friend_request', 'block_member']) x;

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { Body, Button, ErrorText, Heading } from '@/lib/ui';
 
 import { answerWelcome, fetchWelcome } from './api';
@@ -9,7 +11,15 @@ import { useLoaded } from './useLoaded';
 export function WelcomeOffer() {
   const { data: san, reload } = useLoaded(fetchWelcome);
   const { run, busy, error } = useAction(reload);
-  if (!san) return null;
+  const [answered, setAnswered] = useState(false);
+  if (!san || answered) return null;
+
+  async function answer(id: string, accept: boolean) {
+    const result = await run(accept ? 'yes' : 'no', () => answerWelcome(id, accept));
+    // Taken, even if the reload after it failed.
+    if (result && result !== 'not_found') setAnswered(true);
+  }
+
   return (
     <>
       <Heading>Your first friend?</Heading>
@@ -20,7 +30,7 @@ export function WelcomeOffer() {
           testID="welcome-yes"
           busy={busy === 'yes'}
           disabled={busy !== null}
-          onPress={() => void run('yes', () => answerWelcome(true))}
+          onPress={() => void answer(san.id, true)}
         />
         <Button
           title="No thanks"
@@ -28,7 +38,7 @@ export function WelcomeOffer() {
           testID="welcome-no"
           busy={busy === 'no'}
           disabled={busy !== null}
-          onPress={() => void run('no', () => answerWelcome(false))}
+          onPress={() => void answer(san.id, false)}
         />
       </PersonCard>
       <ErrorText testID="welcome-error">{error}</ErrorText>

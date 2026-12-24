@@ -489,10 +489,27 @@ begin
     delete from public.friendships
     where status = 'accepted'
       and ((requester_id = v_caller and addressee_id = p_other) or (requester_id = p_other and addressee_id = v_caller));
+    if found then
+      perform private.close_welcome(v_caller, p_other);
+    end if;
   end if;
   return 'none';
 end;
 $$;
+
+-- After a block, or a friendship with San that has ended, only a new request can bring San and a
+-- member together, so an offer still waiting for an answer is closed.
+create function private.close_welcome(a uuid, b uuid)
+returns void
+language sql
+volatile
+set search_path = ''
+as $$
+  update public.profiles p set welcome_answered_at = now()
+  from private.welcome_friend w
+  where p.id in (a, b) and w.user_id in (a, b) and p.id <> w.user_id and p.welcome_answered_at is null;
+$$;
+revoke all on function private.close_welcome(uuid, uuid) from public;
 
 -- The welcome offer ------------------------------------------------------------------------------------
 
@@ -512,8 +529,9 @@ as $$
 $$;
 
 -- Once per member. Yes makes the two friends straight away, because San has agreed in advance.
--- friends | declined | answered (before) | not_found (San can't be offered now; nothing is recorded).
-create function public.answer_welcome(p_accept boolean)
+-- p_person is who the app showed: if San's setting has changed since, the answer isn't used.
+-- friends | declined | answered (before) | not_found (not offered now; nothing is recorded).
+create function public.answer_welcome(p_person uuid, p_accept boolean)
 returns text
 language plpgsql
 volatile
@@ -525,7 +543,8 @@ declare
   v_san uuid;
 begin
   select w.user_id into v_san from private.welcome_friend w;
-  if p_accept is null or not private.hold_pair(v_caller, v_san) or private.is_blocked(v_caller, v_san) then
+  if p_accept is null or p_person is distinct from v_san
+     or not private.hold_pair(v_caller, v_san) or private.is_blocked(v_caller, v_san) then
     return 'not_found';
   end if;
   update public.profiles set welcome_answered_at = now() where id = v_caller and welcome_answered_at is null;
@@ -550,8 +569,8 @@ $$;
 
 -- Blocking ---------------------------------------------------------------------------------------------
 
--- Ends any friendship or request at once. blocked | not_found. Blocking someone who has already
--- blocked the caller works the same, so the answer gives nothing away.
+-- Ends any friendship or request at once. blocked | not_found. Someone who has blocked the caller is
+-- not_found, like someone who isn't there, so blocking them can't bring their name back into view.
 create function public.block_member(p_other uuid)
 returns text
 language plpgsql
@@ -565,9 +584,14 @@ begin
   if not private.hold_pair(v_caller, p_other) then
     return 'not_found';
   end if;
+  -- A statement of its own, so it sees a block that was made while this call waited for the pair.
+  if exists (select 1 from public.blocks k where k.blocker_id = p_other and k.blocked_id = v_caller) then
+    return 'not_found';
+  end if;
   insert into public.blocks (blocker_id, blocked_id) values (v_caller, p_other) on conflict do nothing;
   delete from public.friendships
   where (requester_id = v_caller and addressee_id = p_other) or (requester_id = p_other and addressee_id = v_caller);
+  perform private.close_welcome(v_caller, p_other);
   return 'blocked';
 end;
 $$;
@@ -581,8 +605,9 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform private.hold_pair(auth.uid(), p_other);
-  delete from public.blocks where blocker_id = auth.uid() and blocked_id = p_other;
+  if private.hold_pair(auth.uid(), p_other) then
+    delete from public.blocks where blocker_id = auth.uid() and blocked_id = p_other;
+  end if;
   return 'unblocked';
 end;
 $$;
@@ -617,8 +642,11 @@ begin
   if p_reason is null or not (p_reason = any (enum_range(null::public.report_reason)::text[])) then
     return 'invalid_reason';
   end if;
-  if not private.hold_pair(v_caller, p_other)
-     or exists (select 1 from public.blocks k where k.blocker_id = p_other and k.blocked_id = v_caller) then
+  if not private.hold_pair(v_caller, p_other) then
+    return 'not_found';
+  end if;
+  -- A statement of its own, so it sees a block that was made while this call waited for the pair.
+  if exists (select 1 from public.blocks k where k.blocker_id = p_other and k.blocked_id = v_caller) then
     return 'not_found';
   end if;
   if not private.within_limit(v_caller, 'report', 20, '1 hour') then
@@ -640,7 +668,7 @@ begin
     'public.search_members(text)', 'public.member_card(uuid)', 'public.my_connections()',
     'public.send_friend_request(uuid)', 'public.answer_friend_request(uuid, boolean)',
     'public.cancel_friend_request(uuid)', 'public.remove_friend(uuid)', 'public.welcome_offer()',
-    'public.answer_welcome(boolean)', 'public.block_member(uuid)', 'public.unblock_member(uuid)',
+    'public.answer_welcome(uuid, boolean)', 'public.block_member(uuid)', 'public.unblock_member(uuid)',
     'public.my_blocks()', 'public.report_member(uuid, text)'
   ]::regprocedure[] loop
     execute format('revoke all on function %s from public, anon', f);
