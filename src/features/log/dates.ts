@@ -44,6 +44,14 @@ export function dayName(day: Day): string {
   return `${Number(day.slice(8, 10))} ${monthName(day)}`;
 }
 
+/** ", logged at 3:05 pm", on the member's clock, to tell two trays of one day apart. */
+export function savedAt(time: string | undefined): string {
+  const saved = new Date(time ?? '');
+  if (Number.isNaN(saved.getTime())) return '';
+  const hours = saved.getHours();
+  return `, logged at ${hours % 12 || 12}:${pad(saved.getMinutes())} ${hours < 12 ? 'am' : 'pm'}`;
+}
+
 export function isDay(value: unknown): value is Day {
   return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(value);
 }

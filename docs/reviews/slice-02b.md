@@ -17,7 +17,7 @@ San answered on 24 Dec 2026, after testing on an iPhone.
    - Tapping Retake no longer dismisses the notice. It goes when the new photo is saved, or when the member taps OK.
 
 ## Photo test with the real Gemini · 24 Dec 2026
-20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after the fixes to review 5, with no risky photo missed and no safe photo blocked.
+20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after the fixes to reviews 5 to 7, with no risky photo missed and no safe photo blocked.
 
 | File | Expected | Gemini | Reason | |
 |---|---|---|---|---|
@@ -63,11 +63,11 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 | Check | Result |
 |---|---|
 | `npm run typecheck`, `npm run lint` | pass |
-| `npm test` | pass, 228 tests |
+| `npm test` | pass, 230 tests |
 | `supabase test db` | pass, 914 tests |
 | `node e2e/api/migrations.mjs` | pass: 10 new migrations on a database with members and trays |
 | `node e2e/api/trays.mjs` | pass, 102 checks with a made-up Gemini. The functions' log has four processor time warnings over three runs (the soft limit), and no request was cut off. Two runs on the way here failed one check each. Both faults were in the test: it counted a half-sent file, and it had the made-up Gemini fail a photo it then expected to keep. One run before the Retake change failed two checks, because a scheduled retry fell due while the made-up Gemini was saying "safe". The test now keeps that retry out of the way. An earlier run failed because fully decoding photos passed the Edge Function's processor limit, which is now fixed |
-| `maestro test e2e/` | pass, 7 of 7 flows on the second attempt, including the new `retake_a_tray.yaml` (iPhone 18 Pro simulator, Release build). Failure 1: the Mac was overloaded and Maestro's driver did not start in time, so no flow ran |
+| `maestro test e2e/` | pass, 7 of 7 flows, including the new `retake_a_tray.yaml` (iPhone 18 Pro simulator, Release build). Failure 1, before the fixes to review 6: the Mac was overloaded and Maestro's driver did not start, so no flow ran. Failure 2, on the final build: 6 of 7 passed, and `log_a_tray.yaml` gave up waiting for a screen that appeared just after, on a Mac so busy that typing ten letters took 27 seconds. It passed when run again by itself |
 | 20 real photos | pass: 0 of 10 risky missed, 0 of 10 safe blocked |
 
 `e2e/api/smoke.sh` is optional and was not run.
@@ -1442,3 +1442,118 @@ Verdict: must fix 3
 2. **Deleting during a retake · fixed** (`20261224001000`). Deleting an entry now ends every retake of it that is still uploading, for all its earlier IDs. It is confirmed only when those photos are gone too. The entry is always locked before its retakes, so a retake that starts at the same moment is either ended or refused. Tests: `24_retake` (stored, unfinished, a worker that never comes back, an earlier ID), `18_tray_races` (four orders), and `trays.mjs` with one photo stored and one half-way.
 3. **The photo left on screen · fixed.** The screen's own copy goes 10 minutes after a save with no answer, however often it is tried again, and after an hour if it was never saved. It checks on returning to the app too. The member is told to look in the log before taking the tray again. Tests: `NewTrayScreen.test.tsx`.
 4. **Retakes from before `000900` · nothing to fix.** Such a retake left no record of which entry it replaced, so there is nothing to work from. The hosted project has neither migration and will get them together. Only test trays on this Mac could be affected.
+
+## Codex review 7 · 24 Dec 2026 · full reply, word for word
+The first of the three extra reviews San approved, and the first under the new rule for blockers.
+
+<!-- codex-7 start -->
+# Slice 02b — Independent review 7
+
+Reviewed `main...HEAD` and `00efcc2...HEAD`. Local `main` is behind the slice 02a baseline.
+
+## Blockers
+
+None found under San's revised rule.
+
+## Not blockers
+
+### 1. An outstanding save can extend the local photo's lifetime
+
+**File:** `app/(tabs)/log/new.tsx:77–101,125–146`  
+**Likelihood:** Low among 100 members.  
+**Confidence:** High.  
+**Reproduced:** Yes, using the actual expiry effect in an isolated, read-only JavaScript check.
+
+A member receives an unconfirmed save, waits nine minutes and taps Save again. While that request remains outstanding, the expiry effect removes both its timer and foreground listener. The preview can therefore remain visible beyond its ten-minute deadline.
+
+The existing test at `NewTrayScreen.test.tsx:247–260` checks removal after the outstanding request fails. It leaves the period before that failure untested.
+
+This affects the owner's local preview. It does not extend server access or expose the photo to another member.
+
+**Suggested change:** Keep the absolute expiry active during saves. Clear the preview independently of the network response and ignore stale responses where necessary. Add a regression test with an unresolved request across the deadline.
+
+### 2. Two deleted photos can be indistinguishable when choosing Retake
+
+**Files:** `src/features/log/PhotoNotices.tsx:69–79`, `src/features/log/api.ts:37,117–120`, `app/(tabs)/log/new.tsx:178–182`  
+**Likelihood:** Plausible among 100 members, particularly during a Gemini outage.  
+**Confidence:** High.  
+**Reproduced:** No. Static review.
+
+A member logs two fillings on the same day. Both photos expire unchecked. The notices show identical categories, dates, deletion explanations and Retake buttons. The camera screen provides the same identifying information for both.
+
+The database correctly replaces the selected entry, but the member cannot reliably tell which original entry they selected.
+
+**Suggested change:** Include the original `saved_at` time in the notice and Retake confirmation. Test two otherwise identical deleted entries.
+
+### 3. A refused Retake leaves the camera available for an impossible save
+
+**File:** `app/(tabs)/log/new.tsx:134–141,173–182,229–234`  
+**Likelihood:** Very low among 100 members. Requires a stale entry or competing Retake.  
+**Confidence:** High.  
+**Reproduced:** No. Static review.
+
+When another device has already replaced or deleted the entry, the losing device correctly receives `RETAKE_GONE`. It clears the photograph, but immediately offers the camera again with the same obsolete entry ID. Taking another photograph clears the explanation and permits another futile save.
+
+The server continues to refuse it correctly.
+
+**Suggested change:** Treat `gone` and `deleted` as terminal states for a Retake. Offer a return to the log and test that another capture cannot be started from that state.
+
+## Review 6 findings rechecked
+
+| Finding | Review 7 assessment |
+|---|---|
+| 1. Contradictory Gemini scores | **Fixed.** Independently reproduced rejection of all three numeric examples on both the prompt and candidate. Valid control responses passed. |
+| 2. Deletion during unfinished Retakes | **Fixed by inspection.** Migration `01000` closes outstanding uploads across historical entry IDs and includes their photos in deletion confirmation. |
+| 3. Local preview retention | **Substantially fixed.** Ordinary unconfirmed saves, repeated failures and foreground restoration are covered. Finding 1 describes the remaining exception. |
+| 4. Historical replacements before `00900` | **Accepted.** The migration cannot reconstruct missing historical relationships. The documented deployment sequence makes this immaterial to real members. |
+
+## Retake and concurrency assessment
+
+| Requirement | Assessment |
+|---|---|
+| Original date, time and category | Preserved |
+| Tray counted once | Preserved transactionally |
+| Cancellation before saving | Original entry and notice unchanged |
+| Fresh privacy check | New ID, object path, claim and attempt history |
+| Independent 24-hour lifetime | Calculated from the replacement save |
+| Retry schedule | Calculated from the replacement cutoff |
+| Previous verdict or late response | Cannot update the replacement |
+| Original log event | Reassigned with its identifiers and occurrence time preserved |
+| Repeated save after lost response | Same save key resolves the committed entry |
+| Competing Retakes | Original-entry lock permits one winner |
+| Deletion during upload | Upload retired and late completion refused |
+| Deletion after replacement | Historical IDs resolve the latest entry |
+| Another member's entry | Ownership checks retained |
+| Sweep versus passing check | Existing protections retained |
+
+I found no new deadlock cycle in the normal reservation, completion and deletion paths. Migration `01000` consistently takes the original entry lock before the outstanding Retake lock in those operations. The Storage trigger holds its upload-row lock until recording completes.
+
+The new `18_tray_races` and `24_retake` tests address the relevant ordering cases. `trays.mjs` additionally checks stored and partially uploaded photographs, while `migrations.mjs` checks preservation of populated data. The Maestro flow covers cancellation and successful replacement.
+
+## Whole-slice assessment
+
+- Passed photos remain available after their cutoff.
+- Missing keys, errors and timeouts leave photos unchecked and owner-only.
+- Access to unchecked photos ends independently of successful physical cleanup.
+- Camera-only capture, metadata removal and temporary-file cleanup remain present.
+- No new sharing, open sign-up or member-search path was introduced.
+- The full privacy sample run and hosted late-upload verification remain outstanding before launch.
+
+## Existing tests
+
+**I found no existing test weakened for retained behaviour.** Picker-specific tests were removed with the picker. Camera cleanup coverage replaces them. The updated database and integration assertions retain the relevant deletion and expiry checks.
+
+I ran isolated, read-only checks of Gemini validation and preview expiry. I did not run builds, containers, Jest, pgTAP, Maestro or integration suites. No files were changed, and neither private environment file was accessed.
+
+The three non-blocking findings above are suitable for `docs/before-launch.md`.
+
+Verdict: blockers 0
+<!-- codex-7 end -->
+
+### Replies to review 7 (Claude Code)
+**Codex's verdict is "blockers 0", and I agree.** All three findings are on the member's own phone, and nothing is shown to anyone else, lost or kept on the server. They were quick, so all three are fixed. There was no further Codex review of these fixes alone; the review of slice 03 is asked to look at them.
+
+1. **The photo on screen during a slow save · fixed.** The time limit now applies while a save is waiting for its answer. The save itself is left to finish. Test: `NewTrayScreen.test.tsx`.
+2. **Two deleted photos that look the same · fixed.** The notice and the Retake screen now say when each tray was logged, such as "logged at 3:05 pm". Tests: `PhotoNotices.test.tsx`, `NewTrayScreen.test.tsx`.
+3. **Retaking an entry that has gone · fixed.** The screen now explains and offers only "Back to your log". Test: `NewTrayScreen.test.tsx`.
+

@@ -5,7 +5,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchLog, saveTray } from '@/features/log/api';
 import { CATEGORIES, categoryName, orderCategories, type Category } from '@/features/log/categories';
-import { dayName, isDay, monthOf, today as currentDay } from '@/features/log/dates';
+import { dayName, isDay, monthOf, savedAt, today as currentDay } from '@/features/log/dates';
 import {
   CHOOSE_CATEGORY,
   PHOTO_CLEARED,
@@ -39,7 +39,7 @@ export default function NewTrayScreen() {
   const router = useRouter();
   const [today] = useState(currentDay);
   // Set when a deleted photo is retaken: the entry, and what it says. The server keeps those.
-  const retake = useLocalSearchParams<{ retake?: string; category?: string; date?: string }>();
+  const retake = useLocalSearchParams<{ retake?: string; category?: string; date?: string; saved?: string }>();
   const [saveKey, setSaveKey] = useState(newSaveKey);
   const [photo, setPhoto] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(
@@ -56,6 +56,8 @@ export default function NewTrayScreen() {
   const [unconfirmed, setUnconfirmed] = useState(false);
   // When the photo held here goes, saved or not.
   const [photoUntil, setPhotoUntil] = useState(0);
+  // A retake whose entry is gone, or was retaken elsewhere, can never be saved.
+  const [ended, setEnded] = useState(false);
   const mounted = useRef(true);
   const locked = busy !== null || unconfirmed;
 
@@ -75,14 +77,21 @@ export default function NewTrayScreen() {
   }, []);
 
   useEffect(() => {
-    // A save in progress is let finish. It then lands here again with its answer.
-    if (!photo || busy === 'save') return;
-    const clearIfDue = () => {
-      if (Date.now() < photoUntil) return;
-      setPhoto(null);
+    const forgetSave = () => {
       setUnconfirmed(false);
       setSaveKey(newSaveKey());
       setError(unconfirmed ? SAVE_CLEARED : PHOTO_CLEARED);
+    };
+    if (!photo) {
+      // Cleared during a save that then had no clear answer.
+      if (unconfirmed && busy === null) forgetSave();
+      return;
+    }
+    const clearIfDue = () => {
+      if (Date.now() < photoUntil) return;
+      setPhoto(null);
+      // A save in progress has its own copy, and is left to finish.
+      if (busy !== 'save') forgetSave();
     };
     clearIfDue();
     const timer = setTimeout(clearIfDue, Math.max(0, photoUntil - Date.now()));
@@ -136,7 +145,10 @@ export default function NewTrayScreen() {
         // Settled for good, so whatever is sent next is a new tray.
         setSaveKey(newSaveKey());
         // The entry is gone, so it must be photographed again on purpose.
-        if (result === 'deleted' || result === 'gone') setPhoto(null);
+        if (result === 'deleted' || result === 'gone') {
+          setPhoto(null);
+          setEnded(Boolean(retake.retake));
+        }
       }
       setError(ANSWERS[result]);
     } catch {
@@ -144,6 +156,15 @@ export default function NewTrayScreen() {
       setError(SAVE_UNCONFIRMED);
     }
     setBusy(null);
+  }
+
+  if (ended) {
+    return (
+      <Screen testID="new-tray-screen" underHeader>
+        <ErrorText testID="save-error">{error}</ErrorText>
+        <Button title="Back to your log" testID="back-to-log" onPress={() => router.dismissTo('/log')} />
+      </Screen>
+    );
   }
 
   return (
@@ -170,14 +191,14 @@ export default function NewTrayScreen() {
             }}
           />
         </>
-      ) : (
+      ) : busy === 'save' ? null : (
         <TrayCamera busy={busy === 'photo'} onTake={(take) => void onTake(take)} />
       )}
       <Body>{GEMINI_SHORT}</Body>
 
       {retake.retake ? (
         <Body testID="retake-entry">
-          {category ? `${categoryName(category)}, ${dayName(date)}. ` : ''}
+          {category ? `${categoryName(category)}, ${dayName(date)}${savedAt(retake.saved)}. ` : ''}
           {RETAKE_KEEPS}
         </Body>
       ) : (

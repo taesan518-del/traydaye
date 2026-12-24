@@ -24,6 +24,7 @@ export type Tray = {
   id: string;
   procedure_category: Category;
   tray_date: Day;
+  saved_at: string;
   /** `private`: passed the privacy check. `blocked`: failed it. Otherwise not checked yet. */
   status: 'checking' | 'check_failed' | 'private' | 'blocked';
   check_cutoff_at: string;
@@ -34,7 +35,7 @@ export type Tray = {
 
 export type BlockReason = 'face' | 'screen' | 'name' | 'xray' | 'patient_document';
 
-const TRAY_COLUMNS = 'id, procedure_category, tray_date, status, check_cutoff_at, photo_purged_at, blocked_for';
+const TRAY_COLUMNS = 'id, procedure_category, tray_date, saved_at, status, check_cutoff_at, photo_purged_at, blocked_for';
 
 export async function fetchLog(month: Day): Promise<LogMonth> {
   const { data, error } = await supabase.rpc('my_log', { p_month: month });
@@ -106,6 +107,7 @@ export type Notice = {
   id: string;
   procedure_category: Category;
   tray_date: Day;
+  saved_at: string;
   purge_reason: 'unsafe' | 'check_expired';
   blocked_for: BlockReason[];
 };
@@ -114,7 +116,7 @@ export type Notice = {
 export async function fetchNotices(): Promise<Notice[]> {
   const { data, error } = await supabase
     .from('trays')
-    .select('id, procedure_category, tray_date, purge_reason, blocked_for')
+    .select('id, procedure_category, tray_date, saved_at, purge_reason, blocked_for')
     .not('photo_purged_at', 'is', null)
     .is('owner_notice_seen_at', null)
     .order('photo_purged_at', { ascending: false })

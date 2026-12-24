@@ -151,9 +151,9 @@ it('does not allow a retake while a save is unconfirmed', async () => {
 
 it('puts a retake in the entry whose photo was deleted, keeping its category and day', async () => {
   save.mockResolvedValue('saved');
-  mockParams = { retake: 'old', category: 'endo', date: '2026-12-01' };
+  mockParams = { retake: 'old', category: 'endo', date: '2026-12-01', saved: new Date(2026, 11, 1, 12, 7).toISOString() };
   await open();
-  expect(screen.getByText(`Endo, 1 December 2026. ${RETAKE_KEEPS}`)).toBeTruthy();
+  expect(screen.getByText(`Endo, 1 December 2026, logged at 12:07 pm. ${RETAKE_KEEPS}`)).toBeTruthy();
   expect(screen.queryByTestId('choose-exam')).toBeNull();
   expect(screen.queryByTestId('change-date')).toBeNull();
   await press('save-tray');
@@ -168,14 +168,18 @@ it('saves nothing when a retake is cancelled', async () => {
   expect(save).not.toHaveBeenCalled();
 });
 
-it('says so when the entry being retaken is gone', async () => {
-  save.mockResolvedValue('gone');
+it.each([['gone', RETAKE_GONE], ['deleted', SAVE_DELETED]])('ends a retake whose entry is %s', async (answer, message) => {
+  save.mockResolvedValue(answer);
   mockParams = { retake: 'old', category: 'endo', date: '2026-12-01' };
   await open();
   await press('save-tray');
-  expect(await screen.findByText(RETAKE_GONE)).toBeTruthy();
+  expect(await screen.findByText(message)).toBeTruthy();
   expect(screen.queryByTestId('photo-preview')).toBeNull();
   expect(mockDismissTo).not.toHaveBeenCalled();
+  // Another photo could never be saved either.
+  expect(screen.queryByTestId('take-photo')).toBeNull();
+  await press('back-to-log');
+  expect(mockDismissTo).toHaveBeenCalledWith('/log');
 });
 
 it('never starts on a day to come', async () => {
@@ -244,7 +248,7 @@ describe('the copy of the photo on this screen', () => {
     expect(screen.queryByTestId('photo-preview')).toBeNull();
   });
 
-  it('goes as soon as a save that ran past the limit has its answer', async () => {
+  it('goes on time while a save is still waiting for its answer', async () => {
     let fail: (error: Error) => void = () => undefined;
     save.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
     await open();
@@ -252,7 +256,10 @@ describe('the copy of the photo on this screen', () => {
     await press('save-tray');
     await screen.findByText(SAVE_UNCONFIRMED);
     await press('save-tray');
-    now += 11 * MINUTE;
+    await comeBackAfter(11);
+    // Not even while the answer is awaited.
+    expect(screen.queryByTestId('photo-preview')).toBeNull();
+    expect(screen.queryByTestId('take-photo')).toBeNull();
     await act(async () => fail(new Error('offline')));
     expect(await screen.findByText(SAVE_CLEARED)).toBeTruthy();
     expect(screen.queryByTestId('photo-preview')).toBeNull();

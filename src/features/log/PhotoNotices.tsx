@@ -7,7 +7,7 @@ import { colors, radius, spacing } from '@/theme';
 
 import { fetchNotices, markNoticesSeen, type Notice } from './api';
 import { categoryName } from './categories';
-import { dayName } from './dates';
+import { dayName, savedAt } from './dates';
 import { blockedMessage, PHOTO_EXPIRED } from './messages';
 import { retakeOf } from './retake';
 
@@ -69,7 +69,8 @@ export function PhotoNotices({ onFound }: { onFound?: () => void }) {
       {notices.map((notice) => (
         <View key={notice.id} style={styles.photo}>
           <Body>
-            {categoryName(notice.procedure_category)}, {dayName(notice.tray_date)}:{' '}
+            {categoryName(notice.procedure_category)}, {dayName(notice.tray_date)}
+            {savedAt(notice.saved_at)}:{' '}
             {notice.purge_reason === 'unsafe' ? blockedMessage(notice.blocked_for) : PHOTO_EXPIRED}
           </Body>
           <Button
