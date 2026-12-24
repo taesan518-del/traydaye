@@ -1,6 +1,9 @@
 # Signs out from any tab, then signs in as output.email, who is already a member. Ends on Hall.
 appId: com.traydaye.app
 ---
+# The first tap may open a page left open under Me; the second goes back to its start.
+- tapOn:
+    id: tab-me
 - tapOn:
     id: tab-me
 - tapOn:

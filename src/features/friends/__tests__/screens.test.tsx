@@ -10,6 +10,8 @@ import * as api from '../api';
 import type { Person } from '../api';
 import { ACTION_FAILED, LOAD_FAILED, NOBODY_FOUND, PERSON_GONE, REPORTED, SEARCH_HINT, SLOW_DOWN } from '../messages';
 
+/** False: opened without being told so, as Hall is on landing there from joining. */
+let mockTold = true;
 let mockComeBack: () => void = () => undefined;
 const mockRouter = { push: jest.fn(), back: jest.fn() };
 jest.mock('expo-router', () => ({
@@ -19,7 +21,7 @@ jest.mock('expo-router', () => ({
     const { useEffect, useState } = jest.requireActual('react');
     const [visit, setVisit] = useState(0);
     mockComeBack = () => setVisit((count: number) => count + 1);
-    useEffect(effect, [effect, visit]);
+    useEffect(() => (mockTold || visit ? effect() : undefined), [effect, visit]);
   },
 }));
 jest.mock('@/lib/supabase', () => ({ supabase: {} }));
@@ -39,6 +41,7 @@ const NOBODY = { friends: [], received: [], sent: [] };
 let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
+  mockTold = true;
   Object.values(mocked).forEach((mock) => jest.isMockFunction(mock) && mock.mockReset());
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 });
@@ -58,6 +61,20 @@ describe('Hall welcome', () => {
     await fireEvent.press(screen.getByTestId('welcome-yes'));
     expect(mocked.answerWelcome.mock.calls).toEqual([['san-id', true]]);
     expect(screen.queryByTestId('welcome-yes')).toBeNull();
+  });
+
+  it('offers San to somebody who has just landed on Hall from joining', async () => {
+    mockTold = false;
+    mocked.fetchWelcome.mockResolvedValue(person('San'));
+    await render(<HallScreen />);
+    expect(screen.getByTestId('welcome-yes')).toBeTruthy();
+    expect(mocked.fetchWelcome).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks once on opening', async () => {
+    mocked.fetchWelcome.mockResolvedValue(null);
+    await render(<HallScreen />);
+    expect(mocked.fetchWelcome).toHaveBeenCalledTimes(1);
   });
 
   it('takes no for an answer', async () => {

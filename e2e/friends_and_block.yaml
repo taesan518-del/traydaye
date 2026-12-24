@@ -3,9 +3,11 @@ appId: com.traydaye.app
 name: Two members become friends, then one blocks the other
 ---
 - runFlow: subflows/sign_up.yaml
-- evalScript: ${output.first = { email: output.email, username: output.username }}
+- evalScript: ${output.firstEmail = output.email}
+- evalScript: ${output.firstUsername = output.username}
 - runFlow: subflows/sign_up.yaml
-- evalScript: ${output.second = { email: output.email, username: output.username }}
+- evalScript: ${output.secondEmail = output.email}
+- evalScript: ${output.secondUsername = output.username}
 # The second finds the first by username, and asks.
 - tapOn:
     id: tab-me
@@ -15,13 +17,13 @@ name: Two members become friends, then one blocks the other
     id: find-link
 - tapOn:
     id: find-input
-- inputText: ${output.first.username}
+- inputText: ${output.firstUsername}
 - extendedWaitUntil:
     visible:
-      id: person-${output.first.username}
+      id: person-${output.firstUsername}
     timeout: 15000
 - tapOn:
-    id: person-${output.first.username}
+    id: person-${output.firstUsername}
 - tapOn:
     id: person-ask
 - extendedWaitUntil:
@@ -31,7 +33,7 @@ name: Two members become friends, then one blocks the other
 - tapOn:
     id: tab-hall
 # The first accepts.
-- evalScript: ${output.email = output.first.email}
+- evalScript: ${output.email = output.firstEmail}
 - runFlow: subflows/sign_in_as.yaml
 - tapOn:
     id: tab-me
@@ -39,16 +41,16 @@ name: Two members become friends, then one blocks the other
     id: friends-link
 - extendedWaitUntil:
     visible:
-      id: accept-${output.second.username}
+      id: accept-${output.secondUsername}
     timeout: 15000
 - tapOn:
-    id: accept-${output.second.username}
+    id: accept-${output.secondUsername}
 - extendedWaitUntil:
     notVisible:
-      id: accept-${output.second.username}
+      id: accept-${output.secondUsername}
     timeout: 15000
 - tapOn:
-    id: person-${output.second.username}
+    id: person-${output.secondUsername}
 - extendedWaitUntil:
     visible:
       id: person-friends
@@ -76,7 +78,7 @@ name: Two members become friends, then one blocks the other
     id: find-link
 - tapOn:
     id: find-input
-- inputText: ${output.second.username}
+- inputText: ${output.secondUsername}
 - extendedWaitUntil:
     visible:
       id: find-nobody
@@ -93,10 +95,10 @@ name: Two members become friends, then one blocks the other
     id: blocked-link
 - extendedWaitUntil:
     visible:
-      id: unblock-${output.second.username}
+      id: unblock-${output.secondUsername}
     timeout: 15000
 - tapOn:
-    id: unblock-${output.second.username}
+    id: unblock-${output.secondUsername}
 - extendedWaitUntil:
     visible:
       id: blocked-nobody
