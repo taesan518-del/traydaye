@@ -1,6 +1,6 @@
 -- Overlapping actions on trays, in two real sessions (see 09_deletion_race for how).
 begin;
-select plan(14);
+select plan(18);
 create extension if not exists dblink with schema extensions;
 create temp table c as
 select gen_random_uuid() as u, gen_random_uuid() as v, gen_random_uuid() as k,
@@ -70,6 +70,26 @@ select extensions.dblink_exec('setup', format($$begin; set local storage.allow_d
 select is(pg_temp.q('setup', format('select count(*)::text from public.account_photos(%L)', w)), '0', 'so once the list is empty it stays empty') from three;
 select extensions.dblink_exec('setup', format('delete from auth.users where id = %L', w)) from three;
 select throws_ok(format($$select extensions.dblink_exec('setup', $q$insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$q$)$$, w || '/' || t1 || '.jpg'), '42501', null, 'nor after the account is gone') from three;
+
+-- One entry retaken on two phones at once -----------------------------------------------------------
+create temp table four as select gen_random_uuid() as w, gen_random_uuid() as entry, gen_random_uuid() as r1, gen_random_uuid() as r2;
+select extensions.dblink_exec('setup', format(
+  $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
+    insert into public.profiles (id, display_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, status, saved_at, check_cutoff_at, photo_purged_at, purge_reason)
+      values (%L, %L, gen_random_uuid(), 'exam', current_date, 'blocked', now(), now() + interval '24 hours', now(), 'unsafe');
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, retake_of) select x, %L, gen_random_uuid(), 'exam', current_date, %L from unnest(array[%L, %L]::uuid[]) x;
+    insert into storage.objects (bucket_id, name) select 'tray-photos', %L || '/' || x || '.jpg' from unnest(array[%L, %L]) x$$,
+  w, w || '@race.example.test', w, w, entry, w, w, entry, r1, r2, w, r1, r2)) from four;
+select extensions.dblink_exec('a', 'begin');
+select is(pg_temp.q('a', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', w, r1)), 'true', 'the first retake of an entry is saved') from four;
+select extensions.dblink_send_query('b', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', w, r2)) from four;
+select pg_sleep(0.3);
+select is(extensions.dblink_is_busy('b'), 1, 'a second one waits');
+select extensions.dblink_exec('a', 'commit');
+select is(pg_temp.finish_query('b'), 'false', 'and is refused, so its photo is removed');
+select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id = %L and saved_at is not null and status <> ''deleting''', w)), '1', 'the entry is there once') from four;
+select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and starts_with(name, %L); delete from auth.users where id = %L; commit$$, w, w)) from four;
 
 select extensions.dblink_exec('setup', format($$begin; set local storage.allow_delete_query = 'true'; delete from storage.objects where bucket_id = 'tray-photos' and (starts_with(name, %L) or starts_with(name, %L)); delete from auth.users where id in (%L, %L); commit$$, u, v, u, v)) from c;
 select is(pg_temp.q('setup', format('select count(*)::text from public.trays where owner_id in (%L, %L)', u, v)), '0', 'the test cleans up after itself') from c;

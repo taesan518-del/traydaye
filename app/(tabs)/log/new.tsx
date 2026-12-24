@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchLog, saveTray } from '@/features/log/api';
-import { CATEGORIES, orderCategories, type Category } from '@/features/log/categories';
+import { CATEGORIES, categoryName, orderCategories, type Category } from '@/features/log/categories';
 import { dayName, isDay, monthOf, today as currentDay } from '@/features/log/dates';
 import {
   CHOOSE_CATEGORY,
   PHOTO_FAILED,
+  RETAKE_GONE,
+  RETAKE_KEEPS,
   SAVE_BUSY,
   SAVE_DELETED,
   SAVE_REFUSED,
@@ -23,18 +25,20 @@ import { GEMINI_SHORT } from '@/features/privacy/notice';
 import { Body, Button, ErrorText, Heading, Screen } from '@/lib/ui';
 import { colors, radius, spacing, type } from '@/theme';
 
+const ANSWERS = { busy: SAVE_BUSY, deleted: SAVE_DELETED, gone: RETAKE_GONE, refused: SAVE_REFUSED };
+
 /** Take a photo, pick a category, save. The photo is held in memory until then. */
 export default function NewTrayScreen() {
   const router = useRouter();
   const [today] = useState(currentDay);
-  // Set when a deleted photo is retaken.
-  const retake = useLocalSearchParams<{ category?: string; date?: string }>();
+  // Set when a deleted photo is retaken: the entry, and what it says. The server keeps those.
+  const retake = useLocalSearchParams<{ retake?: string; category?: string; date?: string }>();
   const [saveKey, setSaveKey] = useState(newSaveKey);
   const [photo, setPhoto] = useState<string | null>(null);
   const [category, setCategory] = useState<Category | null>(
     () => CATEGORIES.find(({ id }) => id === retake.category)?.id ?? null,
   );
-  const [date, setDate] = useState(() => (isDay(retake.date) && retake.date <= today ? retake.date : today));
+  const [date, setDate] = useState(() => (isDay(retake.date) && (retake.retake || retake.date <= today) ? retake.date : today));
   const [month, setMonth] = useState(() => monthOf(date));
   const [pickingDate, setPickingDate] = useState(false);
   const [recent, setRecent] = useState<Category[]>([]);
@@ -76,14 +80,14 @@ export default function NewTrayScreen() {
 
   async function onSave() {
     if (!photo) return;
-    if (!category) {
+    if (!category && !retake.retake) {
       setError(CHOOSE_CATEGORY);
       return;
     }
     setError(null);
     setBusy('save');
     try {
-      const result = await saveTray({ saveKey, category, date, photo });
+      const result = await saveTray({ saveKey, category: category ?? 'other', date, photo, retakeOf: retake.retake });
       if (result === 'saved') {
         if (mounted.current) router.dismissTo('/log');
         return;
@@ -92,10 +96,10 @@ export default function NewTrayScreen() {
       if (result !== 'busy') {
         // Settled for good, so whatever is sent next is a new tray.
         setSaveKey(newSaveKey());
-        // The member deleted this one, so it must be photographed again on purpose.
-        if (result === 'deleted') setPhoto(null);
+        // The entry is gone, so it must be photographed again on purpose.
+        if (result === 'deleted' || result === 'gone') setPhoto(null);
       }
-      setError(result === 'busy' ? SAVE_BUSY : result === 'deleted' ? SAVE_DELETED : SAVE_REFUSED);
+      setError(ANSWERS[result]);
     } catch {
       setUnconfirmed(true);
       setError(SAVE_UNCONFIRMED);
@@ -132,46 +136,55 @@ export default function NewTrayScreen() {
       )}
       <Body>{GEMINI_SHORT}</Body>
 
-      <Heading>Category</Heading>
-      <View style={styles.categories}>
-        {orderCategories(recent).map(({ id, name }) => (
-          <Pressable
-            key={id}
-            testID={`choose-${id}`}
-            accessibilityRole="button"
-            accessibilityState={{ selected: id === category, disabled: locked }}
-            disabled={locked}
-            onPress={() => {
-              setCategory(id);
-              setError(null);
-            }}
-            style={[styles.category, id === category && styles.chosen]}
-          >
-            <Text style={[type.body, id === category && styles.chosenText]}>{name}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {retake.retake ? (
+        <Body testID="retake-entry">
+          {category ? `${categoryName(category)}, ${dayName(date)}. ` : ''}
+          {RETAKE_KEEPS}
+        </Body>
+      ) : (
+        <>
+          <Heading>Category</Heading>
+          <View style={styles.categories}>
+            {orderCategories(recent).map(({ id, name }) => (
+              <Pressable
+                key={id}
+                testID={`choose-${id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: id === category, disabled: locked }}
+                disabled={locked}
+                onPress={() => {
+                  setCategory(id);
+                  setError(null);
+                }}
+                style={[styles.category, id === category && styles.chosen]}
+              >
+                <Text style={[type.body, id === category && styles.chosenText]}>{name}</Text>
+              </Pressable>
+            ))}
+          </View>
 
-      <Heading>Date</Heading>
-      <Button
-        title={date === today ? `Today, ${dayName(date)}` : dayName(date)}
-        kind="secondary"
-        testID="change-date"
-        disabled={locked}
-        onPress={() => setPickingDate((open) => !open)}
-      />
-      {pickingDate && !locked ? (
-        <MonthCalendar
-          month={month}
-          today={today}
-          selected={date}
-          onMonth={setMonth}
-          onDay={(day) => {
-            setDate(day);
-            setPickingDate(false);
-          }}
-        />
-      ) : null}
+          <Heading>Date</Heading>
+          <Button
+            title={date === today ? `Today, ${dayName(date)}` : dayName(date)}
+            kind="secondary"
+            testID="change-date"
+            disabled={locked}
+            onPress={() => setPickingDate((open) => !open)}
+          />
+          {pickingDate && !locked ? (
+            <MonthCalendar
+              month={month}
+              today={today}
+              selected={date}
+              onMonth={setMonth}
+              onDay={(day) => {
+                setDate(day);
+                setPickingDate(false);
+              }}
+            />
+          ) : null}
+        </>
+      )}
 
       <ErrorText testID="save-error">{error}</ErrorText>
       <Button

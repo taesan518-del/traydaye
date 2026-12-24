@@ -12,9 +12,9 @@ San answered on 24 Dec 2026, after testing on an iPhone.
 5. **After nine failed checks:** keeping the photo until the 24 hours are up is fine.
 6. **The rest of the privacy notice:** written in slice 03.
 
-One new question, with a working choice in place:
-
-7. **Should Retake replace the old entry?** For now it opens the camera with the same category and date, and saves a new tray. The first entry stays and still counts, so a retaken tray counts twice unless the member deletes the first.
+7. **Retake:** the new photo goes in the same entry, keeping its date and time, and the tray counts once. Built.
+   - A retake also keeps the entry's category, so there is nothing to pick.
+   - Tapping Retake no longer dismisses the notice. It goes when the new photo is saved, or when the member taps OK.
 
 ## Photo test with the real Gemini · 24 Dec 2026
 20 of San's own photos (San chose 20 instead of about 40), prepared as the app does it. **No risky photo missed, no safe photo blocked, all 20 checked: pass.** The photos are not in the repository. It was run again on the final code, after Codex's fourth review, with no risky photo missed and no safe photo blocked.
@@ -47,7 +47,7 @@ One new question, with a working choice in place:
 ## What changed
 - **Camera** (`TrayCamera.tsx`): the reminder, a square preview, Take photo, Retake, and a screen that explains a refusal and opens Settings. The library picker and its package are gone. Simulator test builds use a made-up picture. `metro.config.js` stops any build for a phone or TestFlight that asks for it.
 - **Privacy check:** the Edge Function `privacy-check`, with the prompt and the reading of Gemini's reply in `_shared/gemini.ts`. The model is `gemini-3.5-flash-lite`, confirmed as the stable name in [Google's docs](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite). Change it in one line, or set `GEMINI_MODEL`. It uses `generateContent`, because Google's newer Interactions API stores each request for up to 55 days by default.
-- **Database** (`20261224000100` to `20261224000700`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
+- **Database** (`20261224000100` to `20261224000800`): `privacy_checks`, the check's steps, retries every minute as they fall due, photos that pass are kept, the `log` event, and the one-time notice.
 - **save-tray** reads the photo to its last pixel, so a damaged one is refused. A small reader of our own (`_shared/jpegScan.ts`) does this for ordinary JPEGs, because fully decoding one could pass the Edge Function's 2 second processor limit. jpeg-js handles any other kind. The test compares the two on damaged photos.
 - **Deleting** a tray or account begins only when none of its photos can be on their way to Gemini, 16 seconds at most.
 - **Privacy notice:** Me > Settings > Privacy notice, and one line on the camera screen.
@@ -56,6 +56,7 @@ One new question, with a working choice in place:
 - **After San's iPhone test:**
   - A calendar day shows its latest photo that is still there. The grey square appears only when none is left, and the number still counts every tray.
   - A deleted photo says what was spotted, and offers Retake.
+  - **Retake** puts the new photo in the same entry (migration `20261224000800`, `24_retake`). The new photo is a new tray row with a full check of its own. It takes over the entry's date, category, time and log event only when it is saved, in one transaction. Cancelling changes nothing.
   - A waiting photo has a "Checking photo" label. An open tray or day refreshes itself until the check is over, which also closes finding 6 of Codex's third review.
 
 ## Check results on the final code · 24 Dec 2026
@@ -88,7 +89,7 @@ expo-image-picker is removed.
 1. Me > Settings > Privacy notice: it says photos are sent to Google's Gemini.
 2. Log > Log a tray. Allow the camera. The reminder is above the square preview.
 3. Take photo, Retake, Take photo, pick a category, Save. The tray is in the log.
-4. Photograph a screen or a made-up name label and save it. Within about 20 seconds the Log tab says what was spotted and offers Retake. The log entry stays. Tap OK and the notice doesn't come back.
+4. Photograph a screen or a made-up name label and save it. Within about 20 seconds the Log tab says what was spotted and offers Retake. The log entry stays. Tap Retake, then go back: nothing has changed. Tap Retake again, photograph the tray and save. Total trays is the same, and the entry has the new photo. For another one, tap OK and the notice doesn't come back.
 5. In iPhone Settings, turn Camera off for TrayDaye and open Log a tray: it explains and offers Open Settings.
 
 ## Unsure

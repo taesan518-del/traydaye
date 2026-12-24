@@ -73,6 +73,7 @@ photo to Google. `trays.mjs` refuses to run without it:
 
 ```sh
 supabase functions serve --env-file e2e/fake-gemini.env
+node e2e/fake-gemini.mjs      # for Maestro only; stop it before trays.mjs, which has its own
 ```
 
 To test the real check on your own sample photos (`safe/` and `risky/` in

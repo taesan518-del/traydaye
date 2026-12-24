@@ -16,7 +16,7 @@ module.exports = defineConfig([
     // Maestro runScript files run in Maestro's JavaScript engine.
     files: ['e2e/scripts/**/*.js'],
     languageOptions: {
-      globals: { http: 'readonly', json: 'readonly', output: 'writable', EMAIL: 'readonly' },
+      globals: { http: 'readonly', json: 'readonly', output: 'writable', EMAIL: 'readonly', SPOTTED: 'readonly' },
     },
   },
 ]);

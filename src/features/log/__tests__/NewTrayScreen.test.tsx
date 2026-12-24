@@ -5,7 +5,7 @@ import { saveTray } from '../api';
 import { clearTemporaryPhotos, preparePhoto } from '../preparePhoto';
 import { GEMINI_SHORT } from '../../privacy/notice';
 import { today } from '../dates';
-import { CHOOSE_CATEGORY, PHOTO_FAILED, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED, SETUPS_ONLY } from '../messages';
+import { CHOOSE_CATEGORY, PHOTO_FAILED, RETAKE_GONE, RETAKE_KEEPS, SAVE_DELETED, SAVE_REFUSED, SAVE_UNCONFIRMED, SETUPS_ONLY } from '../messages';
 
 const mockDismissTo = jest.fn();
 const mockTake = jest.fn(async () => 'file:///a.jpg');
@@ -148,14 +148,37 @@ it('does not allow a retake while a save is unconfirmed', async () => {
   expect(screen.getByTestId('photo-preview')).toBeTruthy();
 });
 
-it('keeps the category and day of a photo being retaken, but never a day to come', async () => {
+it('puts a retake in the entry whose photo was deleted, keeping its category and day', async () => {
   save.mockResolvedValue('saved');
-  mockParams = { category: 'endo', date: '2026-12-01' };
+  mockParams = { retake: 'old', category: 'endo', date: '2026-12-01' };
+  await open();
+  expect(screen.getByText(`Endo, 1 December 2026. ${RETAKE_KEEPS}`)).toBeTruthy();
+  expect(screen.queryByTestId('choose-exam')).toBeNull();
+  expect(screen.queryByTestId('change-date')).toBeNull();
+  await press('save-tray');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ retakeOf: 'old', category: 'endo', date: '2026-12-01', photo: 'cGhvdG8=' }));
+  expect(mockDismissTo).toHaveBeenCalledWith('/log');
+});
+
+it('saves nothing when a retake is cancelled', async () => {
+  mockParams = { retake: 'old', category: 'endo', date: '2026-12-01' };
+  await open();
+  await screen.unmount();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('says so when the entry being retaken is gone', async () => {
+  save.mockResolvedValue('gone');
+  mockParams = { retake: 'old', category: 'endo', date: '2026-12-01' };
   await open();
   await press('save-tray');
-  expect(save).toHaveBeenCalledWith(expect.objectContaining({ category: 'endo', date: '2026-12-01' }));
-  await screen.unmount();
+  expect(await screen.findByText(RETAKE_GONE)).toBeTruthy();
+  expect(screen.queryByTestId('photo-preview')).toBeNull();
+  expect(mockDismissTo).not.toHaveBeenCalled();
+});
 
+it('never starts on a day to come', async () => {
+  save.mockResolvedValue('saved');
   mockParams = { category: 'nonsense', date: '2999-01-01' };
   await open();
   await press('choose-exam');

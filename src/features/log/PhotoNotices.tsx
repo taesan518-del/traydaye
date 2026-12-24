@@ -15,7 +15,8 @@ import { retakeOf } from './retake';
 const LOOK_AGAIN_MS = [5_000, 20_000];
 
 /**
- * Tells the owner, once, about each photo that was deleted. It stays until they tap OK or Retake.
+ * Tells the owner, once, about each photo that was deleted. It stays until they tap OK or
+ * save a retake, so a cancelled retake changes nothing.
  * `onFound` is called when there is a new one, because the calendar has changed too.
  */
 export function PhotoNotices({ onFound }: { onFound?: () => void }) {
@@ -74,10 +75,7 @@ export function PhotoNotices({ onFound }: { onFound?: () => void }) {
           <Button
             title="Retake"
             testID={`retake-${notice.id}`}
-            onPress={() => {
-              void onSeen([notice.id]);
-              router.push(retakeOf(notice));
-            }}
+            onPress={() => router.push(retakeOf(notice))}
           />
         </View>
       ))}

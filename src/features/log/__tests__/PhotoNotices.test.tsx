@@ -64,15 +64,14 @@ it('does not bring a notice back when an earlier request answers after the tap',
   jest.useRealTimers();
 });
 
-it('offers to retake each photo, which dismisses only that one', async () => {
+it('offers to retake each photo, and changes nothing in case the retake is cancelled', async () => {
   fetched.mockResolvedValue([unsafe, expired]);
   mark.mockResolvedValue(undefined);
   await render(<PhotoNotices />);
   await fireEvent.press(await screen.findByTestId('retake-a'));
-  expect(mark).toHaveBeenCalledWith(['a']);
-  expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { category: 'endo', date: '2026-12-23' } });
-  expect(screen.getByText('A photo was deleted')).toBeTruthy();
-  expect(screen.getByText(new RegExp(PHOTO_EXPIRED))).toBeTruthy();
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { retake: 'a', category: 'endo', date: '2026-12-23' } });
+  expect(mark).not.toHaveBeenCalled();
+  expect(screen.getByText('2 photos were deleted')).toBeTruthy();
 });
 
 it('says once that a new notice was found, so the calendar can catch up', async () => {

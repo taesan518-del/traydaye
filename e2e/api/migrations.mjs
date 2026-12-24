@@ -81,6 +81,15 @@ try {
   check('the first run starts both checks', run('select private.run_privacy_checks()'), '2');
   run(`select public.claim_check(claim), public.finish_check(claim, 'safe', '{}', 'test', 1) from public.privacy_checks where tray_id = '${tray(1)}'`);
   check('and an old photo can pass and be kept', run(`select status from public.trays where id = '${tray(1)}'`), 'private');
+  // Entries from before the upgrade can be retaken: one that failed its check, and one never checked.
+  for (const [owner, entry, key] of [[B, tray(6), 7], [A, tray(3), 8]]) {
+    const was = run(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${entry}'`);
+    const retake = JSON.parse(run(`select public.reserve_tray('${owner}', '${tray(key)}', 'kids', '2026-12-20', '${entry}')`)).tray_id;
+    run(`insert into storage.objects (bucket_id, name) values ('tray-photos', '${owner}/${retake}.jpg')`);
+    check('an old entry can be retaken', run(`select public.finish_tray('${owner}', '${retake}', '1.0.0', 'ios')`), 't');
+    check('and keeps its day, category and time', run(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${retake}'`), was);
+  }
+  check('totals still count the same trays', run(`set role authenticated; set request.jwt.claims to '{"sub":"${A}","role":"authenticated"}'; select public.my_log('2026-12-01') ->> 'total'`), '3');
   check('the upload under way can still finish', run(`select public.finish_tray('${A}', '${tray(4)}', '1.0.0', 'ios')`), 't');
   check('deleting an account still takes its trays', run(`delete from auth.users where id = '${B}'; select count(*) from public.trays where owner_id = '${B}'`), '0');
 } finally {

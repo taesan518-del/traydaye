@@ -67,25 +67,30 @@ export type NewTray = {
   date: Day;
   /** Base64 of a photo from preparePhoto. */
   photo: string;
+  /** The tray whose deleted photo this one replaces. Its category and date are kept. */
+  retakeOf?: string;
 };
 
 /**
  * `saved`: it is in the log. `refused`: it isn't, and never will be without changes. `busy`: an
- * earlier copy of this save is still running. `deleted`: it was saved, then deleted elsewhere. Anything else throws, and may or may not have saved.
+ * earlier copy of this save is still running. `deleted`: it was saved, then deleted elsewhere.
+ * `gone`: the entry being retaken was deleted, or already has a new photo. Anything else throws, and may or may not have saved.
  */
-export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted'> {
+export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted' | 'gone'> {
   const { data, error } = await supabase.functions.invoke<{ status?: string }>('save-tray', {
     body: {
       save_key: tray.saveKey,
       category: tray.category,
       date: tray.date,
       photo: tray.photo,
+      retake_of: tray.retakeOf,
       app_version: Constants.expoConfig?.version ?? '',
       platform: Platform.OS,
     },
   });
   if (error || !data?.status) throw error ?? new Error('save-tray returned no status');
   if (data.status === 'saved' || data.status === 'busy' || data.status === 'deleted') return data.status;
+  if (data.status === 'not_retakeable') return 'gone';
   return 'refused';
 }
 

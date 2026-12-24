@@ -117,7 +117,7 @@ it('swaps an open photo for the reason and Retake when it fails its check', asyn
   expect(screen.getByText(blockedMessage(['screen']))).toBeTruthy();
   expect(screen.queryByTestId('tray-photo')).toBeNull();
   await fireEvent.press(screen.getByTestId('retake-tray'));
-  expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { category: 'endo', date: '2026-12-23' } });
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/log/new', params: { retake: tray.id, category: 'endo', date: '2026-12-23' } });
   jest.useRealTimers();
 });
 

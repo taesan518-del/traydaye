@@ -158,7 +158,12 @@ The privacy check, for private logs only. There is no sharing yet.
 - **Trays saved before this slice** and still inside their 24 hours get a first check. They get no `log` event, because the build they came from isn't known. No real member had joined.
 - **Calendar.** `my_log` gives each day the latest tray whose photo is still there, or a tray without a photo if none is left. The count is of every tray logged that day.
 - **Reasons.** The owner can read `trays.blocked_for`, never `privacy_checks`.
-- **Retake** opens the camera with the same category and day, and saves a new tray. The first entry stays.
+- **Retake** (San, 24 Dec 2026) puts the new photo in the entry whose photo was deleted, so the entry is counted once.
+  - Only a tray whose photo the privacy rules deleted, or whose cutoff has passed, can be retaken.
+  - The new photo is a new `trays` row with its own ID, path, nine attempts and 24 hours. While it uploads, `retake_of` names the entry and nothing else changes, so a cancelled or failed retake leaves the entry and its notice alone.
+  - `finish_tray` swaps the two in one transaction. The new row takes the entry's `tray_date`, category and `saved_at`. The entry's `log` event moves to it, and no second event is queued. The old row goes, and its save key is remembered so that a late copy of the first save adds nothing.
+  - If the entry was deleted or retaken elsewhere meanwhile, the retake is refused and its photo removed.
+  - Retries are timed from 24 hours before `check_cutoff_at`, because `saved_at` can be older than the photo.
 - **Not built:** the owner's "Try again" (San decided against it, 24 Dec 2026), and any way for a member to read `privacy_checks`.
 
 ### privacy_checks

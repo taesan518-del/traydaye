@@ -42,7 +42,7 @@ select ok(not has_function_privilege('authenticated', 'private.request_photo_swe
 -- Service-only operations.
 create temp table service_only (signature text);
 insert into service_only values
-  ('public.reserve_tray(uuid, uuid, text, date)'), ('public.finish_tray(uuid, uuid, text, text)'),
+  ('public.reserve_tray(uuid, uuid, text, date, uuid)'), ('public.finish_tray(uuid, uuid, text, text)'),
   ('public.abandon_tray(uuid)'), ('public.register_photo_sweeper(text)'), ('public.claim_photo_sweep(uuid)'), ('public.begin_tray_deletion(uuid, uuid)'), ('public.settle_trays()'),
   ('public.tray_exists(uuid)'), ('public.photos_to_purge(integer)'), ('public.account_photos(uuid)'),
   ('public.viewable_photos(uuid, uuid[])'), ('public.is_known_client(text, text)'),

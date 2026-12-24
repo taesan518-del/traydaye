@@ -24,6 +24,9 @@ it('tells a saved tray from a refused one and from no clear answer', async () =>
   await expect(saveTray(tray)).resolves.toBe('deleted');
   invoke.mockResolvedValueOnce({ data: { status: 'invalid_photo' }, error: null });
   await expect(saveTray(tray)).resolves.toBe('refused');
+  invoke.mockResolvedValueOnce({ data: { status: 'not_retakeable' }, error: null });
+  await expect(saveTray({ ...tray, retakeOf: 'old' })).resolves.toBe('gone');
+  expect(invoke).toHaveBeenLastCalledWith('save-tray', { body: expect.objectContaining({ retake_of: 'old' }) });
   invoke.mockResolvedValueOnce({ data: null, error: new Error('offline') });
   await expect(saveTray(tray)).rejects.toThrow('offline');
   invoke.mockResolvedValueOnce({ data: {}, error: null });

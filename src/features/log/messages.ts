@@ -13,6 +13,8 @@ export const CAMERA_FAILED = "The camera didn't start. Close TrayDaye and open i
 export const CHOOSE_CATEGORY = 'Pick a category.';
 export const SAVE_REFUSED = "That tray wasn't saved. Take the photo again and retry.";
 export const SAVE_DELETED = 'This tray was already saved, and has since been deleted.';
+export const RETAKE_KEEPS = 'Your new photo goes in the same log entry.';
+export const RETAKE_GONE = 'This entry was deleted, or already has a new photo.';
 export const SAVE_BUSY = 'Still saving. Try again in a moment.';
 export const SAVE_UNCONFIRMED =
   "We couldn't confirm that your tray was saved. Tap Save again. It won't be added twice.";

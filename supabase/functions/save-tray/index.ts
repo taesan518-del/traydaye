@@ -7,12 +7,14 @@ import { removePhotos, settle, storePhoto, sweepLater } from '../_shared/photos.
 
 // Saves one tray to the caller's private log (docs/data-model.md, trays and Storage).
 //
-// { save_key, category, date, photo, app_version, platform } -> { status: saved, tray_id }
+// { save_key, category, date, photo, app_version, platform, retake_of? } -> { status: saved, tray_id }
 //   photo: base64 JPEG, 1080 x 1080, at most 1 MB, with no metadata, that can be displayed.
 //          Checked before it is stored.
 //   save_key: one UUID per tray the member is saving. Repeating a request with the same key never
 //             adds a second tray, so the app can retry when an answer is lost.
-// Other answers: { status: busy | deleted | invalid_photo | invalid_category | invalid_date |
+//   retake_of: the tray whose photo was deleted by the privacy rules. The new photo takes over that
+//              log entry, with its date, category and time, whatever category and date say.
+// Other answers: { status: busy | deleted | not_retakeable | invalid_photo | invalid_category | invalid_date |
 // invalid_client }, or an error if nothing was saved.
 //
 // finish_tray saves the tray, queues its `log` event and starts its privacy check together.
@@ -27,7 +29,7 @@ const MAX_BODY = Math.ceil((MAX_PHOTO_BYTES * 4) / 3) + 1024;
 
 type Reserved =
   | { status: 'reserved' | 'saved'; tray_id: string }
-  | { status: 'busy' | 'deleted' | 'not_member' | 'invalid_category' | 'invalid_date' };
+  | { status: 'busy' | 'deleted' | 'not_retakeable' | 'not_member' | 'invalid_category' | 'invalid_date' };
 
 function decode(value: unknown): Uint8Array | null {
   if (typeof value !== 'string') return null;
@@ -50,8 +52,11 @@ Deno.serve(async (req) => {
 
   const body = await readBody(req, MAX_BODY);
   if (!body) return json(400, { error: 'bad_request' });
-  const { save_key: saveKey, category } = body;
+  const { save_key: saveKey, category, retake_of: retakeOf } = body;
   if (typeof saveKey !== 'string' || !UUID.test(saveKey)) return json(400, { error: 'bad_request' });
+  if (retakeOf !== undefined && (typeof retakeOf !== 'string' || !UUID.test(retakeOf))) {
+    return json(400, { error: 'bad_request' });
+  }
   const date = realDate(body.date);
   if (!date) return json(200, { status: 'invalid_date' });
   const photo = decode(body.photo);
@@ -76,6 +81,7 @@ Deno.serve(async (req) => {
       p_save_key: saveKey,
       p_category: typeof category === 'string' ? category : null,
       p_date: date,
+      p_retake_of: retakeOf ?? null,
     });
     if (error) throw error;
     const reserved = data as Reserved;

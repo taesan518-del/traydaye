@@ -321,6 +321,28 @@ try {
   check('the calendar shows the photo that is left, and counts both', days[0].latest === good && days[0].count === 2, days);
   check('its log entry stays', (await total(f)) === 2);
 
+  // Retake: a new photo in the same entry
+  const entryOf = (id) => sql(`select concat_ws(' ', tray_date, procedure_category, saved_at) from public.trays where id = '${id}'`);
+  const was = entryOf(bad);
+  check('another member cannot retake it', (await save(c, { retake_of: bad })).data.status === 'not_retakeable');
+  check('a photo that passed cannot be retaken', (await save(f, { retake_of: good })).data.status === 'not_retakeable');
+  check('a damaged retake changes nothing', (await save(f, { retake_of: bad, photo: base64(hollow) })).data.status === 'invalid_photo' && entryOf(bad) === was && (await total(f)) === 2);
+  gemini.answer = {};
+  gemini.requests.length = 0;
+  const retake_key = randomUUID();
+  const retaken = (await save(f, { save_key: retake_key, retake_of: bad, category: 'kids', date: '2026-01-01' })).data.tray_id;
+  check('a retake is checked by Gemini and passes', await until(() => state(retaken) === 'private -') && gemini.requests.length === 1, state(retaken));
+  check('it keeps the date, category and time of the entry', entryOf(retaken) === was, [entryOf(retaken), was]);
+  check('the entry is counted once', (await total(f)) === 2 && sql(`select count(*) from public.trays where id = '${bad}'`) === '0');
+  check('and has one log event', sql(`select count(*) from public.analytics_delivery where event = 'log' and actor_id = '${f.id}'`) === '2');
+  const lost = await save(f, { save_key: retake_key, retake_of: bad });
+  check('repeating the retake finds it saved', lost.data.status === 'saved' && lost.data.tray_id === retaken && (await total(f)) === 2, lost);
+  check('retaking the replaced entry again is refused', (await save(f, { retake_of: bad })).data.status === 'not_retakeable');
+  await fn('delete-tray', f.token, { tray_id: retaken });
+  check('the entry can still be deleted', (await total(f)) === 1 && stored(f.id) === 1);
+  const second_bad = await checked({ screen: true });
+  check('and a photo that fails again can be told apart', await until(() => state(second_bad) === 'blocked unsafe' && stored(f.id) === 1), state(second_bad));
+
   await until(() => state(other) === 'check_failed -');
   check('made-up answers never touch a photo that is not from this test',
     state(other) === 'check_failed -' && stored(c.id) === 1
@@ -353,8 +375,8 @@ try {
   check('with the reason recorded', await swept(() => unchecked.slice(1).every((id) => state(id) === 'check_failed check_expired')));
   check('and every log entry kept', (await total(f)) === 5 && (await link(good)) === 1);
   check('nobody can start a check', (await call('/functions/v1/privacy-check', f.token, { claim: randomUUID() })).status === 401);
-  const seen = await call('/rest/v1/rpc/mark_notices_seen', f.token, { p_tray_ids: [bad] });
-  check('the owner can dismiss a notice', seen.status < 300 && sql(`select owner_notice_seen_at is not null from public.trays where id = '${bad}'`) === 't', seen);
+  const seen = await call('/rest/v1/rpc/mark_notices_seen', f.token, { p_tray_ids: [second_bad] });
+  check('the owner can dismiss a notice', seen.status < 300 && sql(`select owner_notice_seen_at is not null from public.trays where id = '${second_bad}'`) === 't', seen);
   gemini.answer = 'down';
 
   // Past the cutoff
