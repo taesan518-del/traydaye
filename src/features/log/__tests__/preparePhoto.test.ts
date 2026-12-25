@@ -55,7 +55,7 @@ it('crops the middle square, resizes, strips and clears every temporary copy', a
   expect(mockCrop).toHaveBeenCalledWith({ originX: 200, originY: 0, width: 1200, height: 1200 });
   expect(mockResize).toHaveBeenCalledWith({ width: 1080, height: 1080 });
   expect(result).not.toMatch(/Exif|MADEUPCAMERA|made-up/);
-  expect(mockDeleted).toEqual(['file:///picked.jpg', 'cache/ImagePicker', 'cache/ImageManipulator']);
+  expect(mockDeleted).toEqual(['file:///picked.jpg', 'cache/Camera', 'cache/ImagePicker', 'cache/ImageManipulator']);
 });
 
 it('clears temporary copies when it fails too', async () => {
@@ -67,7 +67,7 @@ it('clears temporary copies when it fails too', async () => {
 it('clears what an interrupted run left behind, and nothing else', () => {
   mockCache = ['cache/A1.HEIC', 'cache/b2.jpg', 'cache/Cache.db'];
   clearTemporaryPhotos();
-  expect(mockDeleted).toEqual(['cache/ImagePicker', 'cache/ImageManipulator', 'cache/A1.HEIC', 'cache/b2.jpg']);
+  expect(mockDeleted).toEqual(['cache/Camera', 'cache/ImagePicker', 'cache/ImageManipulator', 'cache/A1.HEIC', 'cache/b2.jpg']);
 });
 
 it('refuses a photo the phone did not resize', async () => {

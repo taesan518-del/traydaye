@@ -7,7 +7,7 @@ import { categoryName } from '@/features/log/categories';
 import { monthOf, today as currentDay } from '@/features/log/dates';
 import { LOAD_FAILED, LOG_INTRO } from '@/features/log/messages';
 import { MonthCalendar } from '@/features/log/MonthCalendar';
-import { canUsePhotoLibrary } from '@/features/log/photoLibrary';
+import { PhotoNotices } from '@/features/log/PhotoNotices';
 import { usePhotoLinks } from '@/features/log/usePhotoLinks';
 import { Body, Button, ErrorText, Heading, Screen } from '@/lib/ui';
 import { spacing, type } from '@/theme';
@@ -51,24 +51,24 @@ export default function LogScreen() {
     }, [month, attempt]),
   );
 
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
   const data = log?.data;
   const shown = log?.month === month ? log.data : null;
   const links = usePhotoLinks((shown?.days ?? []).map((day) => day.latest).join(','));
 
   return (
     <Screen testID="log-screen" underHeader>
+      <PhotoNotices onFound={reload} />
       <Body>{LOG_INTRO}</Body>
       <View style={styles.totals}>
         <Total label="Total trays" value={data?.total} testID="total-trays" />
         <Total label="Total weeks logged" value={data?.weeks} testID="total-weeks" />
       </View>
-      {canUsePhotoLibrary ? (
-        <Button title="Log a tray" testID="log-a-tray" onPress={() => router.push('/log/new')} />
-      ) : null}
+      <Button title="Log a tray" testID="log-a-tray" onPress={() => router.push('/log/new')} />
       {failed ? (
         <>
           <ErrorText testID="log-error">{LOAD_FAILED}</ErrorText>
-          <Button title="Try again" kind="secondary" onPress={() => setAttempt((count) => count + 1)} />
+          <Button title="Try again" kind="secondary" onPress={reload} />
         </>
       ) : null}
       <MonthCalendar

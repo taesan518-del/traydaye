@@ -11,6 +11,8 @@ import { photos, sweepLater } from '../_shared/photos.ts';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXPIRES_IN = 60;
 const MAX_IDS = 50;
+// viewable_photos leaves two minutes before a cutoff: this, the link's 60 seconds, and a margin.
+const MAX_SIGNING_MS = 30_000;
 
 Deno.serve(async (req) => {
   const caller = await callerFrom(req);
@@ -21,6 +23,7 @@ Deno.serve(async (req) => {
     return json(400, { error: 'bad_request' });
   }
 
+  const asked = Date.now();
   try {
     const { data, error } = await admin.rpc('viewable_photos', { p_user_id: caller.id, p_tray_ids: ids });
     if (error) throw error;
@@ -32,6 +35,7 @@ Deno.serve(async (req) => {
       EXPIRES_IN,
     );
     if (signError) throw signError;
+    if (Date.now() - asked > MAX_SIGNING_MS) throw { code: 'slow_signing' };
     const links = new Map((signed ?? []).filter((link) => link.signedUrl).map((link) => [link.path, link.signedUrl]));
     return json(200, {
       photos: viewable.flatMap(({ tray_id, path }) => {

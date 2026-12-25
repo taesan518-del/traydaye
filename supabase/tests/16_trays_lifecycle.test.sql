@@ -40,10 +40,10 @@ select is((select count(*)::int from unnest(enum_range(null::public.tray_categor
 -- Saving -----------------------------------------------------------------------------------------
 create temp table t as select (pg_temp.reserve('10') ->> 'tray_id')::uuid as id;
 select is(pg_temp.reserve('10') ->> 'status', 'busy', 'the same save cannot run twice at once');
-select is((select public.finish_tray(:'a', id) from t), false, 'a tray without a stored photo is not saved');
+select is((select public.finish_tray(:'a', id, '1.0.0', 'ios') from t), false, 'a tray without a stored photo is not saved');
 select pg_temp.put(:'a', id) from t;
-select is((select public.finish_tray(:'b', id) from t), false, 'another member cannot finish it');
-select is((select public.finish_tray(:'a', id) from t), true, 'with its photo it is saved');
+select is((select public.finish_tray(:'b', id, '1.0.0', 'ios') from t), false, 'another member cannot finish it');
+select is((select public.finish_tray(:'a', id, '1.0.0', 'ios') from t), true, 'with its photo it is saved');
 select is((select check_cutoff_at - saved_at from public.trays where id = (select id from t)), interval '24 hours', 'the 24-hour cutoff is set');
 select is(pg_temp.reserve('10'), (select jsonb_build_object('status', 'saved', 'tray_id', id) from t), 'repeating the save returns the same tray');
 select is((select count(*)::int from public.trays where saved_at is not null), 1, 'and adds nothing');
@@ -55,7 +55,7 @@ create temp table dead as select (pg_temp.reserve('20') ->> 'tray_id')::uuid as 
 select pg_temp.put(:'a', id) from dead;
 select is_empty($$select public.photos_to_purge(100)$$, 'an upload under way is left alone');
 update public.trays set created_at = now() - interval '3 minutes' where id = (select id from dead);
-select is((select public.finish_tray(:'a', id) from dead), false, 'an upload over two minutes old can no longer finish');
+select is((select public.finish_tray(:'a', id, '1.0.0', 'ios') from dead), false, 'an upload over two minutes old can no longer finish');
 create temp table again as select (pg_temp.reserve('20') ->> 'tray_id')::uuid as id;
 select isnt((select id from again), (select id from dead), 'a retry gets a fresh tray');
 select results_eq('select public.photos_to_purge(100)', $$select '00000000-0000-0000-0000-0000000000a1/' || id || '.jpg' from dead$$, 'and the dead upload''s photo is purged');
@@ -90,7 +90,7 @@ select ok(not (select public.tray_exists(id) from t), 'the row goes after the ph
 -- 24 hours without a safe check ---------------------------------------------------------------------
 create temp table old as select (pg_temp.reserve('40') ->> 'tray_id')::uuid as id;
 select pg_temp.put(:'a', id) from old;
-select public.finish_tray(:'a', id) from old;
+select public.finish_tray(:'a', id, '1.0.0', 'ios') from old;
 select is_empty('select public.photos_to_purge(100)', 'a photo inside its 24 hours is kept');
 update public.trays set saved_at = now() - interval '24 hours', check_cutoff_at = now() where id = (select id from old);
 select results_eq('select public.photos_to_purge(100)', $$select '00000000-0000-0000-0000-0000000000a1/' || id || '.jpg' from old$$, 'at the cutoff it is purged');
@@ -106,12 +106,12 @@ select ok(not (select public.tray_exists(id) from old), 'and goes');
 -- Account deletion --------------------------------------------------------------------------------
 create temp table mine as select (pg_temp.reserve('50') ->> 'tray_id')::uuid as id;
 select pg_temp.put(:'a', id) from mine;
-select public.finish_tray(:'a', id) from mine;
+select public.finish_tray(:'a', id, '1.0.0', 'ios') from mine;
 create temp table late as select (pg_temp.reserve('51') ->> 'tray_id')::uuid as id;
 select public.begin_account_deletion(:'a');
 select is(pg_temp.reserve('52') ->> 'status', 'not_member', 'a frozen account cannot start a save');
 select pg_temp.put(:'a', id) from late;
-select is((select public.finish_tray(:'a', id) from late), false, 'nor finish one already under way');
+select is((select public.finish_tray(:'a', id, '1.0.0', 'ios') from late), false, 'nor finish one already under way');
 select is((select count(*)::int from public.account_photos(:'a')), 2, 'deletion finds the saved photo and the one from the upload under way');
 update public.profiles set deleting_at = now() - interval '2 hours' where id = :'a';
 update private.account_deletions set requested_at = now() - interval '2 hours' where user_id = :'a';

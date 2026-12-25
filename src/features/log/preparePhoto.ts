@@ -3,7 +3,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
 import { MAX_PHOTO_BYTES, PHOTO_SIZE, stripJpeg } from '../../../supabase/functions/_shared/jpeg';
 
-// Turns a chosen photo into what may leave the phone (rule 5): a 1080 x 1080 JPEG of at most 1 MB
+// Turns a new photo into what may leave the phone (rule 5): a 1080 x 1080 JPEG of at most 1 MB
 // with no location or other metadata. The result lives in memory only.
 
 const QUALITIES = [0.8, 0.6, 0.4, 0.2];
@@ -30,13 +30,15 @@ function remove(entry: File | Directory): void {
 }
 
 /** Removes every temporary copy, including any left by an app that was closed part-way. Runs when the app
- * starts, on sign-out and account deletion, and around every use of the picker. */
+ * starts, on sign-out and account deletion, and around every use of the camera. */
 export function clearTemporaryPhotos(uri?: string): void {
   if (uri) remove(new File(uri));
+  remove(new Directory(Paths.cache, 'Camera'));
+  // Left by the photo picker in builds from before slice 02b.
   remove(new Directory(Paths.cache, 'ImagePicker'));
   remove(new Directory(Paths.cache, 'ImageManipulator'));
   try {
-    // On some iOS versions the picker writes straight into the cache folder.
+    // Anything written straight into the cache folder.
     for (const entry of new Directory(Paths.cache).list()) {
       if (entry instanceof File && /\.(jpe?g|png|heic|heif|gif|webp|dng|tiff?)$/i.test(entry.uri)) remove(entry);
     }

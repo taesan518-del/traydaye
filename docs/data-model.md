@@ -115,6 +115,7 @@ A block deletes any pending or accepted friendship in the same transaction. Unbl
 | shared_at | timestamptz null | only `shared` rows have it; cleared on quarantine or deletion |
 | photo_purged_at | timestamptz null | set only after the object's absence is confirmed; the log is kept |
 | purge_reason | enum null | `unsafe`, `check_expired`, `patient_info_report`; set with `photo_purged_at` |
+| blocked_for | enum[] | the coded reasons a `blocked` photo failed its check, copied from `privacy_checks` so its owner can be told; empty otherwise |
 | next_check_at | timestamptz null | when the background retry runs next; set only while `check_failed` and before `check_cutoff_at`; cleared at the cutoff |
 | owner_notice_seen_at | timestamptz null | set once by the owner after seeing the purge notice |
 
@@ -140,21 +141,45 @@ San approved the ten categories on 23 Dec 2026. The rest follows the contract ab
 - **`procedure_category`** is `exam`, `scale_clean`, `filling`, `endo`, `extraction`, `crown_bridge`, `denture`, `implant`, `kids` or `other`.
 - **`tray_date` (date)** is the calendar day in the member's own time zone, today or earlier. The calendar, weeks and yearly totals use it, not `saved_at`. It is a plain date, so travel never moves a tray to another day.
 - **`save_key` (uuid)** is chosen by the app once per save and is unique per owner. Repeating a save whose answer was lost returns the same tray, and repeating one whose tray was deleted is refused.
-- **Not built yet:** `intent`, `shared_at`, `next_check_at`, `owner_notice_seen_at`, the statuses `private`, `shared` and `blocked`, `privacy_checks`, the `log` event, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
-- **No privacy check exists yet**, so every saved tray stays `checking`. The cutoff applies as written: 24 hours after saving the photo gets no link and is deleted, and the log entry stays.
+- **Not built yet:** `intent`, `shared_at`, the status `shared`, and editing a tray's category and date after saving (the edit a tray slice in docs/spec.md; the new date must be today or earlier).
 - **Totals** come from `my_log(month)`, which runs as the caller under RLS. Weeks run Monday to Sunday. They are counted over all time and are never reset, but deleting the only tray in a week removes that week.
 - **Locking:** a tray operation shares a lock on its owner's `auth.users` row, which account deletion takes exclusively, and then locks the tray. A tray is therefore never saved in a frozen account.
+
+#### What slice 02b built
+The privacy check, for private logs only. There is no sharing yet.
+- **Start.** `finish_tray` saves the tray, queues its `log` event and starts attempt 1 in one transaction. The database then calls `privacy-check` with the attempt's claim.
+- **Finish.** `finish_check` is the only way to `private` or `blocked`. A missing key, an error, an unclear answer or a late one leaves the tray `check_failed`.
+- **Recovery.** A job runs every minute (`run_privacy_checks`). It times out attempts past their deadline and starts those that are due, at most 20 a minute.
+- **Keeping photos.** `private.photo_may_stay` is the one rule for links and purging: a `private` tray's photo stays, and an unchecked one stays until its cutoff.
+- **After nine failed attempts** the photo stays until the cutoff, 15 minutes later, instead of being purged at once.
+- **Notice.** The app lists purged trays with no `owner_notice_seen_at`, and `mark_notices_seen(tray_ids)` sets it once when the owner taps OK.
+- **Displayable photos.** `save-tray` reads the whole JPEG, to its last pixel, before it is stored.
+- **Sending.** `privacy-check` calls `start_send(claim)` just before it sends the photo to Gemini, and `end_send(claim)` after. `start_send` works once per attempt and refuses when the tray or account is being deleted. Deletion can't begin while a photo may be on its way: `begin_tray_deletion` and `begin_account_deletion` refuse with `object_in_use`, and the delete functions ask again for up to 24 seconds. The hold lasts until `end_send`, or until five seconds after the last moment the photo may be sent. `hold_sending` first stops the account's other photos from starting.
+- **Trays saved before this slice** and still inside their 24 hours get a first check. They get no `log` event, because the build they came from isn't known. No real member had joined.
+- **Calendar.** `my_log` gives each day the latest tray whose photo is still there, or a tray without a photo if none is left. The count is of every tray logged that day.
+- **Reasons.** The owner can read `trays.blocked_for`, never `privacy_checks`.
+- **Retake** (San, 24 Dec 2026) puts the new photo in the entry whose photo was deleted, so the entry is counted once.
+  - Only a tray whose photo the privacy rules deleted, or whose cutoff has passed, can be retaken.
+  - The new photo is a new `trays` row with its own ID, path, nine attempts and 24 hours. While it uploads, `retake_of` names the entry and nothing else changes, so a cancelled or failed retake leaves the entry and its notice alone.
+  - `finish_tray` swaps the two in one transaction. The new row takes the entry's `tray_date`, category and `saved_at`. The entry's `log` event moves to it, and no second event is queued. The old row goes, and its save key is remembered so that a late copy of the first save adds nothing.
+  - If the entry was deleted or retaken elsewhere meanwhile, the retake is refused and its photo removed. Deleting an entry ends every retake of it that is still uploading, and is confirmed only once those photos are gone too. The entry is always locked before its retakes.
+  - **Old IDs.** `private.replaced_trays` leads from every earlier ID of an entry to its newest. `delete-tray` deletes the entry as it is now, whichever ID it is given, and confirms only when no version has a row or a photo left.
+  - Retries are timed from 24 hours before `check_cutoff_at`, because `saved_at` can be older than the photo.
+- **Not built:** the owner's "Try again" (San decided against it, 24 Dec 2026), and any way for a member to read `privacy_checks`.
 
 ### privacy_checks
 | column | type | notes |
 |---|---|---|
 | tray_id | uuid FK trays, cascade | composite PK with attempt |
 | attempt | smallint 1 to 9 | |
-| started_at | timestamptz | |
+| started_at | timestamptz | reset when the check service claims the attempt; the 15 seconds run from here |
+| claim | uuid unique | random; proves the database asked for this attempt; works once |
+| claimed_at | timestamptz null | |
 | result | enum null | `safe`, `unsafe`, `error`, `timeout`; null while pending, set once |
 | reasons | enum[] | `face`, `screen`, `name`, `xray`, `patient_document`; empty unless `unsafe` |
-| model | enum | approved Gemini model IDs |
+| model | text null | the Gemini model used; text, so changing the model needs no migration |
 | duration_ms | int null | nonnegative, set once |
+| sending_until | timestamptz null | until when the photo may be on its way to Gemini; set by `start_send`, cut short by `end_send` |
 
 No text from the model is stored. An attempt's decision deadline is the earlier of `started_at` + 15 seconds and the tray's `check_cutoff_at`.
 
@@ -286,7 +311,7 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-The first five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026. The last two came with slice 02a.
+The first five tables support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
 - None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
@@ -352,6 +377,27 @@ Remembers which saves were deleted, so a late copy of a save can't bring its tra
 | save_key | uuid | the random key of the deleted save; nothing about the tray |
 
 - **Kept:** until the account is deleted.
+
+#### replaced_trays
+Leads from the ID an entry had before a retake to its newest one, so that a phone still showing the old one can delete the entry.
+
+| column | type | notes |
+|---|---|---|
+| old_id | uuid PK | |
+| owner_id | uuid FK auth.users, CASCADE | |
+| new_id | uuid | always the newest, however many retakes there were |
+
+- **Kept:** until the account is deleted.
+
+#### send_holds
+Stops new photos being sent to Gemini while an account waits to be deleted.
+
+| column | type | notes |
+|---|---|---|
+| user_id | uuid PK FK auth.users, CASCADE | |
+| held_until | timestamptz | 30 seconds after `delete-account` asked |
+
+- **Kept:** until the account is deleted. After `held_until` it does nothing.
 
 #### photo_sweeper
 One row that lets the scheduled job call `sweep-photos`. It holds nothing about members.
@@ -431,7 +477,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
 | blocks | Blocker only | Via block, as self | None | Blocker only |
 | trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
-| privacy_checks | Owner of a visible tray; check service | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
+| privacy_checks | Check service only (slice 02b) | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
 | wave_cooldowns | Wave operation only | Wave operation | Wave operation | Account cascade only |
@@ -447,6 +493,8 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | account_deletions | Deletion, redemption, preview and cleanup operations; `account_state` tells a caller only about their own account | Deletion service | None | Account cascade only |
 | pending_signups | Sign-up and cleanup operations | Sign-up start | Sign-up start | Sign-up start, redemption, deletion service and cleanup; invite cascade |
 | deleted_saves | Save operation only | Tray deletion | None | Account cascade only |
+| replaced_trays | Tray deletion only | Trigger when a retake is saved | The same trigger | Account cascade only |
+| send_holds | `start_send` only | `delete-account` | `delete-account` | Account cascade only |
 | photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
 | code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release and cleanup |
 
@@ -465,6 +513,7 @@ These run as definer or with the service role. Each reads only what is listed he
 | `bite_counts(tray_ids)` | the helper, bites, blocks | nothing | a count for each visible tray |
 | `set_bite(tray_id, on, app_version, platform)` | the helper, bites, the tray's `log` row in analytics_delivery (for `log_id`) | bites, the `bite` outbox row | nothing |
 | `photo-urls` (Edge) | the helper, trays | nothing | signed URLs (see Storage) |
+| `mark_notices_seen(tray_ids)` | the caller's purged trays | `owner_notice_seen_at`, once | nothing |
 | `save-tray` (Edge) | the caller's `uploading` tray and its object | trays, the object, privacy_checks, the `log` outbox row | the saved status and tray ID |
 | `delete-tray` (Edge) | the caller's tray and its object | trays, the object | whether it is confirmed gone |
 | `my_log(month)` | the caller's trays, under RLS | nothing | totals, days, yearly categories and recent categories |

@@ -7,8 +7,8 @@
 ## Capture and patient information
 
 Before capture:
-- The camera screen shows "Set-ups only, before the patient comes in". Camera only.
-- **Slice 02a only:** development and test builds have a photo library picker in place of the camera (San, 23 Dec 2026). It is left out of every other build when the app is built, and slice 02b replaces it.
+- The camera screen shows "Set-ups only, before the patient comes in", and says that each photo is sent to Google's Gemini. Camera only. The square on screen is the part of the photo that is kept.
+- The photo library picker from slice 02a is gone. The simulator has no camera, so its test builds use a made-up tray picture. `metro.config.js` refuses to put that picture in a build for a phone or TestFlight.
 - There is no gallery, no camera-roll copy, no caption and no notes. Reports use fixed reasons only, with no free text.
 - Use only the fixed fields in data-model.md.
 - **Names now:** display names are first names San enters on the invite. Members can't edit them.
@@ -23,6 +23,7 @@ Preparing the photo:
 - Until a photo passes, only its owner can reach it.
 - An unsafe photo is deleted at once.
 - A photo the check can't assess (error or timeout) stays owner-only and unshared while it is retried in the background. At 24 hours after saving, it is no longer served and is deleted, and the owner is told. This also happens sooner if every attempt has been used.
+- The camera screen holds its own copy of a photo until it is saved. That copy goes after 10 minutes if we couldn't confirm the save, and after an hour if it was never saved.
 - After either deletion, only the owner's category, log timestamps, status and coded check history are kept.
 - No moderator opens private images.
 - No detection method guarantees zero misses. San accepts this remaining risk for the pilot.
@@ -52,13 +53,14 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - Upload, completion and cleanup run one at a time, and a second write of the same photo is rejected.
    - Abandoned reservations expire and orphan objects are purged.
    - A retake always uses a new tray ID.
-2. **Save.** `save-tray` validates the stored object before anything is saved: it must be a real JPEG, 1080 × 1080, with no EXIF, GPS or other metadata.
+2. **Save.** `save-tray` validates the stored object before anything is saved: it must be a real JPEG, 1080 × 1080, with no EXIF, GPS or other metadata, that decodes in full, so it can be displayed.
    - If the file is invalid, close the reservation to writes, purge the object and confirm it's gone, remove the unsaved row, and ask the user to retake. No log or event is recorded.
    - If it is valid, set `saved_at` and `check_cutoff_at` once. Every tray, private or shared, then moves to `checking` with attempt 1 in the same transaction.
    - Status can never be chosen by writing it directly.
    - The `log` event is sent only after the save succeeds.
 3. **Check.** Only the privacy-check Edge Function uses paid Gemini, and only on the tray's own photo.
-   - It runs either for the authenticated owner who saved the tray or as the scheduled recovery job, and it finds the photo on the server side.
+   - Only the database starts it, when a tray is saved and for each retry, with a random claim that works once. It finds the photo on the server side.
+   - It uses Google's `generateContent`. Google's newer Interactions API stores each request for up to 55 days by default, so it is not used.
    - It requires a live, saved row in `checking` with a matching pending attempt, and claims the work once under a lock.
    - It never accepts a URL, owner ID, prompt or result from the user.
    - It sends the image with no account identifiers. Gemini and service-role keys live only in Edge Function secrets.
@@ -83,11 +85,13 @@ A `patient_info` report quarantines the object for everyone straight away and st
    - Nothing is published if transport, storage or the database fails.
 7. **Retry.** After an `error` or `timeout`, the photo stays owner-only and unshared. The recovery job retries it in the background, only for a live `check_failed` tray with its original photo.
    - Follow the schedule in data-model.md. Attempts are numbered 1 to 9, and the last one starts at 23 h 45 min, so it can finish before the cutoff. Each retry locks the row and creates the next pending attempt together with the move back to `checking`. The same deadline and stale-result rules apply.
-   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or move the cutoff.
+   - The owner's "Try again" runs the next scheduled attempt early. It doesn't add attempts or move the cutoff. San decided on 24 Dec 2026 not to build it for the pilot.
    - A `safe` retry publishes a share-intent tray then, with that time as `shared_at`. An `unsafe` retry purges at once.
    - **The cutoff stands on its own.** From `check_cutoff_at`, a tray without a `safe` result can't be served or retried, because the check compares against the current time and doesn't wait for any job. A `safe` result at or after the cutoff is rejected under the lock.
-   - An expiry job clears `next_check_at` and queues a confirmed, retryable purge, even if no retry worker ever ran. If all 9 attempts have failed before the cutoff, the purge runs straight away. `photo_purged_at` is set only once the object is confirmed gone.
+   - An expiry job clears `next_check_at` and queues a confirmed, retryable purge, even if no retry worker ever ran. If all 9 attempts have failed, the photo still has until the cutoff (slice 02b; the last attempt is 15 minutes before it). `photo_purged_at` is set only once the object is confirmed gone.
    - After the purge, set `purge_reason` to `check_expired` and keep the log. Show the owner a one-time notice in the app plus a label on the log entry: "This photo couldn't be checked, so it was deleted. Your log entry is kept."
+   - After an unsafe photo is purged, the notice and the label say what was spotted, for example: "We spotted a screen, so this photo was deleted. Your log entry is kept." The words come from the coded reasons, never from the model. Both offer Retake, which puts the new photo in the same log entry after a full check of its own.
+   - A photo waiting for its check or a retry has a "Checking photo" label.
    - Stop retrying if the tray is deleted or quarantined or the account is frozen.
    - There is no retry after `unsafe`, `safe`, quarantine or deletion.
    - A private log can't be shared later.
@@ -133,7 +137,7 @@ What happens next:
 1. **Start.** The owner's session must be authenticated, or the operation is San's authorized moderation. Clients can't delete rows or objects directly.
    - Lock the target, then mark the tray `deleting` or set `profiles.deleting_at`.
    - For an account, revoke its sessions and refuse new writes, uploads, checks, photo URLs and analytics on both paths. `track` rejects frozen or deleted accounts, so an offline device replaying app events afterwards is refused. The app clears its local event queue on sign-out and deletion.
-   - Let in-flight work finish, and stop anything from completing after the freeze.
+   - Let in-flight work finish, and stop anything from completing after the freeze. If a photo may be on its way to Gemini, deletion begins once that is over, 20 seconds at most. The time left is checked again as the photo is sent, and deletion waits five seconds more. Only a server that froze for longer than that, at the very moment of sending, could send a photo after deletion began.
 2. **Purge.** Delete the exact tray key, or every object under the account's prefix, through the Storage API, including incomplete uploads.
    - Confirm the object is gone before removing its database reference. An object that's already gone counts as success.
    - On failure, keep an inaccessible tombstone and retry. Keep reconciling staged uploads and failed purges until none are left.
@@ -148,6 +152,8 @@ What happens next:
    - Don't promise a backup expiry until the provider's settings are confirmed.
 
 ## External processing (pilot privacy notice)
+
+The notice is in the app under Me > Settings > Privacy notice (`src/features/privacy/notice.ts`). Slice 02b wrote the parts about photos and Gemini. The other lines below are added with the slices they belong to, and all of them before any real member joins.
 
 The notice must describe:
 - That other members can find a member by name or username and see their name, username and avatar, and that San can see member names.

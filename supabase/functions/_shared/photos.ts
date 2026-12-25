@@ -22,6 +22,20 @@ export async function settle(): Promise<void> {
   if (error) logFailure('settle_trays', error);
 }
 
+/**
+ * Runs the database step that begins a deletion. It is refused while a photo of the tray or account
+ * may be on its way to Gemini, so this asks again for a little longer than that can last.
+ */
+export async function beginDeletion<T>(step: () => PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
+  const until = Date.now() + 24_000;
+  for (;;) {
+    const { data, error } = await step();
+    if (!error) return data;
+    if (error.code !== '55006' || Date.now() > until) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 const UPLOAD_TIMEOUT_MS = 30_000;
 
 /**

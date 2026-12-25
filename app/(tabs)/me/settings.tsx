@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -7,6 +8,7 @@ import { DELETE_UNCONFIRMED_MESSAGE } from '@/features/auth/messages';
 import { Body, Button, ErrorText, Screen } from '@/lib/ui';
 
 export default function SettingsScreen() {
+  const router = useRouter();
   const { signOut } = useAuth();
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -38,6 +40,12 @@ export default function SettingsScreen() {
 
   return (
     <Screen testID="settings-screen" underHeader>
+      <Button
+        title="Privacy notice"
+        kind="secondary"
+        testID="privacy-link"
+        onPress={() => router.push('/me/privacy')}
+      />
       <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
       <Body>Deleting your account removes your profile, trays and photos, and signs you out on every device.</Body>
       <ErrorText testID="delete-error">{unconfirmed ? DELETE_UNCONFIRMED_MESSAGE : null}</ErrorText>

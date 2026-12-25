@@ -1,9 +1,10 @@
 import { admin, bearerToken, json, logFailure } from '../_shared/http.ts';
-import { removePhotos, sweepLater } from '../_shared/photos.ts';
+import { beginDeletion, removePhotos, sweepLater } from '../_shared/photos.ts';
 
 // Deletes the caller's account (docs/privacy-rules.md, Deletion).
 //
-// 1. Freeze (begin_account_deletion): record the deletion intent, freeze the profile if there is
+// 1. Hold back any photo not yet sent for its check, and wait a few seconds for one that is.
+//    Then freeze (begin_account_deletion): record the deletion intent, freeze the profile if there is
 //    one, cancel pending analytics and revoke every session. From here the account can't join,
 //    can't see its name and can't refresh its token.
 // 2. Close any upload under way, so that it can no longer complete, then remove every photo under
@@ -88,9 +89,12 @@ Deno.serve(async (req) => {
     userId = sub;
   }
 
-  const { error: freezeError } = await admin.rpc('begin_account_deletion', { p_user_id: userId });
-  if (freezeError) {
-    logFailure('freeze', freezeError);
+  try {
+    const { error } = await admin.rpc('hold_sending', { p_user_id: userId });
+    if (error) throw error;
+    await beginDeletion(() => admin.rpc('begin_account_deletion', { p_user_id: userId }));
+  } catch (error) {
+    logFailure('freeze', error);
     return json(500, { error: 'server_error' });
   }
 

@@ -33,6 +33,7 @@ San's decision, 23 Dec 2026. Pilot members keep their accounts, trays, totals an
 **Before the first TestFlight upload:** register `com.traydaye.app` with Apple.
 
 **Before any real member joins:**
+- Test the privacy check on 150 to 200 of San's sample photos, by 31 December 2026, with no risky photo missed. The 20-photo test on 24 December doesn't replace it: all 10 of its risky photos had a screen in view. Include faces, names on paper and X-ray films with no screen. Run `node scripts/check-samples.mjs --full`, and run it again after any change to the model or the prompt.
 - Test on the hosted project that late photo uploads are blocked.
 - Add the line to the privacy notice that members' data carries over to the released app.
 

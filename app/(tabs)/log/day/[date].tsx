@@ -7,6 +7,7 @@ import { categoryName } from '@/features/log/categories';
 import { dayName, isDay } from '@/features/log/dates';
 import { LOAD_FAILED } from '@/features/log/messages';
 import { TrayPhoto } from '@/features/log/TrayPhoto';
+import { useFreshTrays } from '@/features/log/useFreshTrays';
 import { usePhotoLinks } from '@/features/log/usePhotoLinks';
 import { Body, Button, ErrorText, Screen, Title } from '@/lib/ui';
 import { spacing, type } from '@/theme';
@@ -18,6 +19,7 @@ export default function DayScreen() {
   const [trays, setTrays] = useState<Tray[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -28,9 +30,12 @@ export default function DayScreen() {
           if (!active) return;
           setTrays(found);
           setFailed(false);
+          setSettled((count) => count + 1);
         },
         () => {
-          if (active) setFailed(true);
+          if (!active) return;
+          setFailed(true);
+          setSettled((count) => count + 1);
         },
       );
       return () => {
@@ -39,6 +44,8 @@ export default function DayScreen() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [date, attempt]),
   );
+  const reload = useCallback(() => setAttempt((count) => count + 1), []);
+  useFreshTrays(trays ?? [], settled, reload);
   const links = usePhotoLinks((trays ?? []).map((tray) => tray.id).join(','));
 
   if (!isDay(date)) return <Redirect href="/log" />;
@@ -48,7 +55,7 @@ export default function DayScreen() {
       {failed ? (
         <>
           <ErrorText>{LOAD_FAILED}</ErrorText>
-          <Button title="Try again" kind="secondary" onPress={() => setAttempt((count) => count + 1)} />
+          <Button title="Try again" kind="secondary" onPress={reload} />
         </>
       ) : null}
       {trays?.length === 0 ? <Body>No trays on this day.</Body> : null}

@@ -1,3 +1,6 @@
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
 import { supabase } from '@/lib/supabase';
 
 import type { Category } from './categories';
@@ -6,6 +9,7 @@ import type { Day } from './dates';
 // The private log: totals and trays come from the database under row-level security. Saving,
 // deleting and photo links go through Edge Functions. Failures throw.
 
+/** `latest` is the latest tray whose photo is still there, or a tray without one if none is. */
 export type LogDay = { date: Day; count: number; latest: string };
 
 export type LogMonth = {
@@ -20,11 +24,18 @@ export type Tray = {
   id: string;
   procedure_category: Category;
   tray_date: Day;
+  saved_at: string;
+  /** `private`: passed the privacy check. `blocked`: failed it. Otherwise not checked yet. */
+  status: 'checking' | 'check_failed' | 'private' | 'blocked';
   check_cutoff_at: string;
   photo_purged_at: string | null;
+  /** Why a `blocked` photo failed its check. */
+  blocked_for: BlockReason[];
 };
 
-const TRAY_COLUMNS = 'id, procedure_category, tray_date, check_cutoff_at, photo_purged_at';
+export type BlockReason = 'face' | 'screen' | 'name' | 'xray' | 'patient_document';
+
+const TRAY_COLUMNS = 'id, procedure_category, tray_date, saved_at, status, check_cutoff_at, photo_purged_at, blocked_for';
 
 export async function fetchLog(month: Day): Promise<LogMonth> {
   const { data, error } = await supabase.rpc('my_log', { p_month: month });
@@ -57,18 +68,30 @@ export type NewTray = {
   date: Day;
   /** Base64 of a photo from preparePhoto. */
   photo: string;
+  /** The tray whose deleted photo this one replaces. Its category and date are kept. */
+  retakeOf?: string;
 };
 
 /**
  * `saved`: it is in the log. `refused`: it isn't, and never will be without changes. `busy`: an
- * earlier copy of this save is still running. `deleted`: it was saved, then deleted elsewhere. Anything else throws, and may or may not have saved.
+ * earlier copy of this save is still running. `deleted`: it was saved, then deleted elsewhere.
+ * `gone`: the entry being retaken was deleted, or already has a new photo. Anything else throws, and may or may not have saved.
  */
-export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted'> {
+export async function saveTray(tray: NewTray): Promise<'saved' | 'refused' | 'busy' | 'deleted' | 'gone'> {
   const { data, error } = await supabase.functions.invoke<{ status?: string }>('save-tray', {
-    body: { save_key: tray.saveKey, category: tray.category, date: tray.date, photo: tray.photo },
+    body: {
+      save_key: tray.saveKey,
+      category: tray.category,
+      date: tray.date,
+      photo: tray.photo,
+      retake_of: tray.retakeOf,
+      app_version: Constants.expoConfig?.version ?? '',
+      platform: Platform.OS,
+    },
   });
   if (error || !data?.status) throw error ?? new Error('save-tray returned no status');
   if (data.status === 'saved' || data.status === 'busy' || data.status === 'deleted') return data.status;
+  if (data.status === 'not_retakeable') return 'gone';
   return 'refused';
 }
 
@@ -78,6 +101,34 @@ export async function deleteTray(id: string): Promise<void> {
     body: { tray_id: id },
   });
   if (error || data?.status !== 'deleted') throw error ?? new Error('deletion not confirmed');
+}
+
+export type Notice = {
+  id: string;
+  procedure_category: Category;
+  tray_date: Day;
+  saved_at: string;
+  purge_reason: 'unsafe' | 'check_expired';
+  blocked_for: BlockReason[];
+};
+
+/** Trays whose photo was deleted by the privacy rules, and whose owner hasn't been told. */
+export async function fetchNotices(): Promise<Notice[]> {
+  const { data, error } = await supabase
+    .from('trays')
+    .select('id, procedure_category, tray_date, saved_at, purge_reason, blocked_for')
+    .not('photo_purged_at', 'is', null)
+    .is('owner_notice_seen_at', null)
+    .order('photo_purged_at', { ascending: false })
+    .limit(20)
+    .returns<Notice[]>();
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function markNoticesSeen(ids: string[]): Promise<void> {
+  const { error } = await supabase.rpc('mark_notices_seen', { p_tray_ids: ids });
+  if (error) throw error;
 }
 
 export type PhotoLink = { uri: string; expiresAt: number };
