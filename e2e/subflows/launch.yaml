@@ -1,0 +1,11 @@
+# Opens the app as if newly installed, on the email screen.
+appId: com.traydaye.app
+---
+- clearKeychain
+- launchApp:
+    clearState: true
+# A cold launch after clearState can take over 20 s on a busy machine (Codex's first run).
+- extendedWaitUntil:
+    visible:
+      id: email-screen
+    timeout: 60000

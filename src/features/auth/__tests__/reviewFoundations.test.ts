@@ -20,7 +20,3 @@ it('removes personal data from nested crash context', () => {
   const result = scrubEvent({ type: undefined, contexts: { signup: { email: 'test@example.org' } } });
   expect(JSON.stringify(result)).not.toContain('test@example.org');
 });
-
-it.each(['abcde-fghjk', 'ABCDE FGHJK'])('scrubs accepted invite spelling %s', (code) => {
-  expect(scrubEvent({ type: undefined, message: code }).message).not.toContain(code);
-});

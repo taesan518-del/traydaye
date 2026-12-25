@@ -1,0 +1,26 @@
+# Someone who closes the app half-way through joining carries on where they stopped, on the same
+# phone and after signing in again.
+appId: com.traydaye.app
+name: A half-finished sign-up can be resumed
+---
+- runFlow: subflows/launch.yaml
+- runScript: scripts/new_email.js
+- runFlow: subflows/enter_email.yaml
+- extendedWaitUntil:
+    visible:
+      id: profile-screen
+    timeout: 15000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: profile-screen
+    timeout: 60000
+# As on a new phone: the same address, and a second code.
+- runFlow: subflows/launch.yaml
+- runFlow: subflows/enter_email.yaml
+- runFlow: subflows/fill_profile.yaml
+- extendedWaitUntil:
+    visible:
+      id: hall-screen
+    timeout: 15000

@@ -18,7 +18,7 @@ export default function SettingsScreen() {
     setUnconfirmed(false);
     try {
       // Resolves only once the server confirms the account is gone; it then signs out, which
-      // returns the app to the invite screen.
+      // returns the app to the email screen.
       await deleteAccount();
     } catch {
       // Any other outcome, including a 401, means deletion is unconfirmed.
@@ -30,7 +30,7 @@ export default function SettingsScreen() {
   function confirmDelete() {
     Alert.alert(
       'Delete your account?',
-      "This removes your profile, trays and photos straight away. To come back, you'll need a new invite from San.",
+      "This removes your profile, trays and photos straight away. You can join again later, but as a new member.",
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void onDelete() },

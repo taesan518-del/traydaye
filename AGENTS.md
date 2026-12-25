@@ -5,7 +5,7 @@ TrayDaye is a mobile app for new dental graduates, tested in a four-week pilot (
 
 docs/spec.md is the source of truth for scope. If a task asks for something not in it, stop and ask San.
 
-**Open sign-up replaces invites** (San, 23 Dec 2026). The order is: privacy check, then the open sign-up slice, then the friends slice (search, requests and the welcome offer), all before launch. Until the open sign-up slice is merged, the code keeps using invites, and other slices leave that in place.
+**Open sign-up replaces invites** (San, 23 Dec 2026). The order is: privacy check, then the open sign-up slice, then the friends slice (search, requests and the welcome offer), all before launch.
 
 ## Stack
 - Expo, current stable SDK as pinned in package.json (do not upgrade), TypeScript strict, Expo Router.
@@ -31,7 +31,7 @@ A task is not done until all of these pass.
 7. No field anywhere stores patient information.
 8. Database changes only through new migration files. Never edit an applied migration.
 9. No new library without a reason written in the review request.
-10. Build open sign-up only in the open sign-up slice, and member search only in the friends slice, as docs/spec.md describes them. Nobody becomes friends automatically.
+10. Build member search only in the friends slice, as docs/spec.md describes it. Nobody becomes friends automatically.
 11. Do not build: Explore, "add me" links, extra privacy settings, comments, in-app purchases, AI instrument recognition, live hall movement, automatic achievements.
 12. Pilot members keep their accounts, trays, totals and friends when the app is released. The App Store release uses the same bundle ID (`com.traydaye.app`) and the same hosted Supabase project as the pilot.
 13. No real member joins the hosted app until open sign-up is live. From the first real member on, never reset or replace the hosted database. Every migration must keep existing member data, and be tested against a database that already has members and trays.

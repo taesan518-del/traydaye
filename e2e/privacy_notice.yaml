@@ -2,6 +2,16 @@
 appId: com.traydaye.app
 name: A member reads the privacy notice
 ---
+# Before giving an email address.
+- runFlow: subflows/launch.yaml
+- tapOn:
+    id: privacy-link
+- extendedWaitUntil:
+    visible:
+      id: privacy-screen
+    timeout: 10000
+- assertVisible: Who can find you
+# And as a member.
 - runFlow: subflows/sign_up.yaml
 - tapOn:
     id: tab-me
@@ -13,4 +23,7 @@ name: A member reads the privacy notice
     visible:
       id: privacy-screen
     timeout: 10000
-- assertVisible: Checked by Google’s Gemini
+- scrollUntilVisible:
+    element: Checked by Google’s Gemini
+- scrollUntilVisible:
+    element: After the pilot

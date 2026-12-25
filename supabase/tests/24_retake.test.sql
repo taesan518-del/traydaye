@@ -7,7 +7,7 @@ delete from storage.objects where bucket_id = 'tray-photos';
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated'),
   ('00000000-0000-0000-0000-0000000000b2', 'stranger@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, display_name, friend_code) values
+insert into public.profiles (id, first_name, friend_code) values
   ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222'),
   ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333');
 \set a '00000000-0000-0000-0000-0000000000a1'

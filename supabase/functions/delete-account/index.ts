@@ -9,7 +9,7 @@ import { beginDeletion, removePhotos, sweepLater } from '../_shared/photos.ts';
 //    can't see its name and can't refresh its token.
 // 2. Close any upload under way, so that it can no longer complete, then remove every photo under
 //    the account's prefix and confirm none are left.
-// 3. Remove the Auth user. This cascades to the profile, the used invite, the trays and the outbox.
+// 3. Remove the Auth user. This cascades to the profile, the trays and the outbox.
 // 4. Answer { status: deleted } only after confirming the Auth user is gone (Codex finding 3).
 //    Anything else is an error, and the app says deletion is unconfirmed.
 //

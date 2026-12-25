@@ -1,0 +1,28 @@
+# A taken username is refused, whatever its case, and the person can pick another.
+appId: com.traydaye.app
+name: A taken username is refused
+---
+- runFlow: subflows/sign_up.yaml
+- evalScript: ${output.taken = output.username}
+- runFlow: subflows/launch.yaml
+- runScript: scripts/new_email.js
+- evalScript: ${output.free = output.username}
+- evalScript: ${output.username = output.taken.toUpperCase()}
+- runFlow: subflows/enter_email.yaml
+- runFlow: subflows/fill_profile.yaml
+- extendedWaitUntil:
+    visible: That username is taken. Try another.
+    timeout: 10000
+- assertVisible:
+    id: profile-screen
+- tapOn:
+    id: username-input
+    point: 95%,50%
+- eraseText: 25
+- inputText: ${output.free}
+- tapOn:
+    id: join-button
+- extendedWaitUntil:
+    visible:
+      id: hall-screen
+    timeout: 15000

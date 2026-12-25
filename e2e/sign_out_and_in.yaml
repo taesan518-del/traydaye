@@ -1,0 +1,25 @@
+# A member signs out and back in with only their email and a code, and is still the same member.
+appId: com.traydaye.app
+name: A member signs out and back in
+---
+- runFlow: subflows/sign_up.yaml
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: settings-link
+- tapOn:
+    id: sign-out
+- extendedWaitUntil:
+    visible:
+      id: email-screen
+    timeout: 15000
+- runFlow: subflows/enter_email.yaml
+- extendedWaitUntil:
+    visible:
+      id: hall-screen
+    timeout: 15000
+- tapOn:
+    id: tab-me
+- assertVisible:
+    id: me-username
+    text: "@${output.username}"

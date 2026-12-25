@@ -8,7 +8,7 @@ delete from private.photo_sweeper;
 delete from net.http_request_queue;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, display_name, friend_code) values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222');
+insert into public.profiles (id, first_name, friend_code) values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222');
 \set a '00000000-0000-0000-0000-0000000000a1'
 create function pg_temp.reserve(p_key text) returns jsonb language sql as $$
   select public.reserve_tray('00000000-0000-0000-0000-0000000000a1', ('20000000-0000-0000-0000-0000000000' || p_key)::uuid, 'exam', current_date) $$;
@@ -46,7 +46,7 @@ select private.cleanup_accounts();
 select is((select count(*)::int from auth.users), 0, 'then removes the account');
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   (:'a', 'owner@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, display_name, friend_code) values (:'a', 'Alex', 'AAAA2222');
+insert into public.profiles (id, first_name, friend_code) values (:'a', 'Alex', 'AAAA2222');
 
 -- Review 2, finding 2: a retry just after the sweep retired a crashed upload.
 create temp table crashed as select (pg_temp.reserve('05') ->> 'tray_id')::uuid as id;
