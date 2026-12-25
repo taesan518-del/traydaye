@@ -1,6 +1,6 @@
 -- Code emails: 6 an hour for one address, and 150 requests an hour for one network.
 begin;
-select plan(46);
+select plan(52);
 delete from auth.users;
 delete from private.code_sends;
 delete from private.code_limits;
@@ -56,9 +56,13 @@ select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '1 1', 'an 
 select public.release_signup_send(gen_random_uuid());
 select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '1 1', 'some other attempt takes nothing off');
 select public.release_signup_send((r ->> 'send_id')::uuid) from send;
-select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '0 0', 'one that failed is taken off both');
+select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '0 1', 'one that failed is taken off its address');
 select public.release_signup_send((r ->> 'send_id')::uuid) from send;
-select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '0 0', 'once');
+select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '0 1', 'once');
+select is(public.prepare_signup('gone@limits.example.test', 'class') ->> 'send', 'invite', 'trying again is allowed at once');
+select is(pg_temp.used('address') || ' ' || pg_temp.used('network'), '1 1', 'and its network has not been charged twice');
+delete from private.code_sends;
+delete from private.code_limits;
 truncate send;
 insert into send select public.prepare_signup('gone@limits.example.test', 'class');
 update private.code_limits set window_start = clock_timestamp() + interval '1 second';
@@ -109,18 +113,35 @@ update private.code_limits set window_start = window_start - interval '1 hour';
 select is(pg_temp.start('back1@limits.example.test'), 'client', 'an hour later they are answered');
 select is((select used from private.code_limits where kind = 'network' and subject = 'class'), 1, 'and counted again');
 
+-- A mixed class: 30 members and 69 new people, whose emails are slow, so all of them keep asking --------
+delete from private.code_sends;
+delete from private.code_limits;
+truncate tries;
+do $$ begin
+  for i in 1..4 loop
+    insert into tries select i, pg_temp.start('back' || n || '@limits.example.test') from generate_series(1, 30) n;
+    insert into tries select i, pg_temp.start('fresh' || n || '@limits.example.test') from generate_series(1, 69) n;
+    perform pg_temp.minute();
+  end loop;
+end $$;
+select is((select string_agg(answer || ' ' || n, ', ' order by answer) from (select answer, count(*) n from tries group by answer) a),
+  'client 120, invite 276', 'everyone in a mixed class can ask four times');
+select is(pg_temp.used('network'), 99, 'and counts once');
+select is(pg_temp.start('hundredth@limits.example.test'), 'invite', 'so the last to arrive is sent a code too');
+select is(pg_temp.start('fresh1@limits.example.test', 'home'), 'invite', 'moving to another network works');
+
 -- Forgetting --------------------------------------------------------------------------------------
 delete from private.code_sends;
 delete from private.code_limits;
 insert into private.code_limits (kind, subject, window_start, used)
   values ('address', encode(private.email_hash('member@limits.example.test'), 'hex'), now(), 6),
-    ('member', encode(private.email_hash('member@limits.example.test'), 'hex') || ':class', now(), 1), ('address', 'someone else', now(), 1);
+    ('counted', encode(private.email_hash('member@limits.example.test'), 'hex') || ':class', now(), 1), ('address', 'someone else', now(), 1);
 select public.begin_account_deletion('00000000-0000-0000-0000-0000000000a1');
 select results_eq('select subject from private.code_limits', $$values ('someone else')$$, 'deleting an account forgets its address''s count, and no other');
 delete from private.code_limits;
 select pg_temp.start('a@limits.example.test');
 select private.cleanup_accounts();
-select is((select count(*)::int from private.code_limits), 2, 'the cleaner keeps counts for their hour');
+select is((select count(*)::int from private.code_limits), 3, 'the cleaner keeps counts for their hour');
 update private.code_limits set window_start = window_start - interval '1 hour';
 select private.cleanup_accounts();
 select is((select count(*)::int from private.code_limits), 0, 'and then removes them');

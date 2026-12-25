@@ -12,8 +12,8 @@ import { mustRelease, sendOutcome } from '../_shared/send.ts';
 //            minute per address. `client` means the address already has a confirmed account, so the
 //            app asks Auth for the normal sign-in code. Auth's own public endpoint gives the same
 //            answer to anyone who asks for a sign-in code. Accounts that never join are removed
-//            after an hour. An address gets at most 6 emails an hour, and a network 150 requests an
-//            hour, members' included (San, 25 Dec 2026).
+//            after an hour. An address gets at most 6 emails an hour, and a network can ask
+//            for 150 different addresses an hour, members' included (San, 25 Dec 2026).
 //   complete (signed in)   { first_name, last_name, username, app_version, platform }
 //            -> { status: joined | already_member | invalid_name | invalid_username | username_taken
 //                         | email_unverified | invalid_client | account_deleting }

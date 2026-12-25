@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 import EmailScreen from '../../../../app/(auth)/index';
 import { requestCode } from '../api';
@@ -55,6 +55,16 @@ it('offers that for the refused address only', async () => {
   await submit('mina@example.com');
   await screen.findByTestId('have-code');
   await fireEvent.changeText(screen.getByTestId('email-input'), 'other@example.com');
+  expect(screen.queryByTestId('have-code')).toBeNull();
+});
+
+it('does not offer it for an address changed while the answer was on its way', async () => {
+  let answer: (result: string) => void = () => {};
+  request.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  await submit('mina@example.com');
+  await fireEvent.changeText(screen.getByTestId('email-input'), 'other@example.com');
+  await act(async () => answer('wait'));
+  expect(await screen.findByText(WAIT_TO_RESEND_MESSAGE)).toBeTruthy();
   expect(screen.queryByTestId('have-code')).toBeNull();
 });
 

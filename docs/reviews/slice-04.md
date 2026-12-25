@@ -26,7 +26,7 @@ None of these stopped the work. I picked the safest option for each.
 
 ## Added on 25 Dec
 San asked for both (questions 1 and 2 of the report). Migration `20261225001100`.
-- **Limits on code emails.** For each address: still one a minute, and now 6 an hour. For each network: 150 requests an hour, so that a class of 100 can join on one Wi-Fi. A member signing in counts for the network too, so nobody can check a long list of addresses for accounts. A failed email isn't counted. Only hashes are kept, for up to about 75 minutes.
+- **Limits on code emails.** For each address: still one a minute, and now 6 an hour. For each network: 150 different addresses an hour, so that a class of 100 can join on one Wi-Fi. An address counts once an hour, however often it asks. Members' addresses count too, so nobody can check a long list for accounts. Only hashes are kept, for up to about 75 minutes.
 - **What people see.** After 6 emails they can still enter the last code, which works for an hour. On a busy network they're told to wait an hour or use another network. The privacy notice says that requests are counted.
 - **A wrong message, fixed.** Supabase Auth checks at most 30 codes in 5 minutes for each network. The app called that "That code didn't work". It now says to wait a few minutes.
 - **Reserved usernames.** `admin`, `support`, `traydaye`, `san` and similar ones, also with underscores, extra digits or lookalike digits. They are refused like a taken one, now with "That username isn't available". Existing usernames are never touched. San claims `san` with `private.claim_username`.
@@ -718,5 +718,96 @@ I found no missing grant or revoke that gives ordinary members access to the rev
 | `0ed3ae7` — slice 04 | Late block responses, focus and reload handling, out-of-order photo notices, guarded photo functions and database tests | No additional blocker found. The wrappers preserve caller verification and existing photo operations. The changed unblock test retains the database-state assertion and adds a response assertion. |
 
 Across B, I found no newly introduced path that exposes another person's photo, retains a photo reported as deleted, or removes a substantive test assertion.
+
+Verdict: blockers 1
+
+## Codex review 5 · 25 Dec 2026
+Covers the fixes for review 4.
+
+### Replies (Claude Code)
+| # | Decision | Reply |
+|---|---|---|
+| 1 | Blocker, fixed | One rule for everybody: each address counts once an hour for its network (`20261225001300`). The test has a mixed class of 99 who each ask four times, and a hundredth who still gets a code. My own class test in review 4 first passed on the old version too, because Postgres reused the first answers. It now really asks five times, and fails there. |
+| 2 | Fixed | "I already have a code" shows only while the box still holds the refused address. |
+| 3 | Accepted | On a network past its limit, somebody could learn that an address was asked about there in the last hour. San has accepted that the app shows whether an address has an account, which tells more. |
+
+### Full reply, word for word
+#### Blockers
+
+##### 1. A mixed class can still exhaust its network allowance
+
+**Files** — `supabase/migrations/20261225001200_review_code_limits.sql:35–67`, `app/(auth)/verify.tsx:49–59`, `supabase/tests/27_code_limits.test.sql:91–114`
+
+The review 4 blocker is fixed for 100 returning members. Five attempts each consume exactly 100 network slots.
+
+A mixed class still has a failure scenario.
+
+- 30 returning members and 69 new members request codes on the same Wi-Fi.
+- Email delivery is slow. After a minute, 51 new members request another code.
+- The network has now consumed all 150 slots.
+- The hundredth person arrives and cannot request their first code, even if Auth has capacity.
+
+The exemption applies only to confirmed accounts. Every successful new-address resend consumes another network slot.
+
+**Likelihood** — Low during staggered use, plausible during a coordinated class sign-up with delayed email delivery.
+
+**Confidence** — High in the accounting. Medium in how often enough people would resend together. I am treating this as a blocker under San's uncertainty rule because it can prevent a legitimate member joining for most of an hour.
+
+**Reproduced** — No. Traced statically.
+
+**Suggested change** — Count each address once per network hour for the account-lookup allowance, including unconfirmed addresses. Retain the separate email cooldown and per-address sending limit. Add a mixed-class regression test covering resends and a late arrival.
+
+#### Not blockers
+
+##### 2. A late refusal can offer code entry for the wrong address
+
+**Files** — `app/(auth)/index.tsx:31–47,66–69,80–85`, `src/features/auth/__tests__/EmailScreen.test.tsx:54–61`
+
+Someone submits address A, then corrects the editable field to address B while the request is outstanding. The refusal for A arrives afterwards and restores `refused` to A. The screen displays B, but “I already have a code” opens verification for A.
+
+The new test covers editing **after** the refusal arrives. It misses editing while the request is outstanding.
+
+Verification displays the actual destination and still requires its valid code. I found no account takeover path.
+
+**Likelihood** — Low among 100 people, more plausible on a slow connection.
+
+**Confidence** — High.
+
+**Reproduced** — No. Traced the asynchronous state updates.
+
+**Suggested change** — Disable editing while submitting, or discard responses whose submitted address no longer matches the current input. Add a test using a deferred request.
+
+##### 3. The exemption reveals which returning addresses were recently requested on a shared network
+
+**Files** — `supabase/migrations/20261225001200_review_code_limits.sql:47–60`, `e2e/api/join.mjs:165–170`
+
+Once a network reaches its allowance, a previously counted member receives `client`, while an uncounted member receives `network_limit`.
+
+Someone sharing that network can distinguish addresses previously requested there from other confirmed addresses. This reveals recent request activity, although it does not establish who made the request or whether sign-in succeeded.
+
+**Likelihood** — Very low among 100 ordinary users. Requires deliberate investigation on an exhausted network.
+
+**Confidence** — High.
+
+**Reproduced** — No. The changed integration assertions explicitly establish the distinction.
+
+**Suggested change** — Record this additional disclosure for San's decision. If unacceptable, bind retry eligibility to an opaque receipt held by the requesting device.
+
+##### Other checks
+
+| Check | Assessment |
+|---|---|
+| 100 returning members | Review 4 blocker fixed. Repeated attempts count once per address and network. |
+| Bulk account lookup | No unrestricted lookup of previously unseen confirmed addresses through the exemption. |
+| Locking others out | Repeating one confirmed address cannot exhaust the database allowance. Auth's separate shared limits remain. |
+| `prepare_signup` | Existing behaviour preserved apart from the intended member exemption and counting. |
+| `begin_account_deletion` | Existing safeguards preserved. Removes member markers and address counts while retaining network counts. |
+| `is_reserved_username` | Existing checks preserved. Adds the intended leading-digit and prefix protections. |
+| Grants | All three signatures are preserved through `CREATE OR REPLACE`. Existing execution permissions remain intact. |
+| Tests 27 and 28, Jest and join integration | No substantive assertion weakened. Changed expectations reflect the intended behaviour. Mixed-class retries and outstanding-request edits remain uncovered. |
+
+The previously accepted Auth delay, late failed-send issue and hosted gateway check remain documented appropriately.
+
+Read-only review of `git diff a6c4ccb...HEAD` and the relevant earlier definitions. I changed nothing, ran no builds, containers or tests, and did not open either private environment file.
 
 Verdict: blockers 1

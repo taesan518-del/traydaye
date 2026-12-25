@@ -63,10 +63,7 @@ export default function EmailScreen() {
         label="Email"
         testID="email-input"
         value={input}
-        onChangeText={(text) => {
-          setInput(text);
-          setRefused(null);
-        }}
+        onChangeText={setInput}
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
@@ -77,7 +74,7 @@ export default function EmailScreen() {
       />
       <ErrorText testID="email-error">{error}</ErrorText>
       <Button title="Send code" testID="email-continue" busy={busy} onPress={() => void onContinue()} />
-      {refused ? (
+      {refused && refused === normalizeEmail(input) ? (
         <Button
           title="I already have a code"
           kind="secondary"
