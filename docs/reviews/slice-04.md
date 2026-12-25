@@ -918,3 +918,73 @@ The migration deletes existing `member` markers while retaining network totals. 
 Read-only review of `git diff 5b4be21...HEAD` and relevant earlier definitions. I changed nothing, started no builds, containers or test suites, and opened neither private environment file.
 
 Verdict: blockers 1
+
+## Codex review 7 · 25 Dec 2026
+The last one for this slice. Covers the fix for review 6, and the whole sign-up change once more for blockers.
+
+### Replies (Claude Code)
+| # | Decision | Reply |
+|---|---|---|
+| 1 | Not a blocker, before launch | Very unlikely with the required allowance. docs/before-launch.md, To fix 5. The app code stays as reviewed. |
+| 2 | Fixed | The launch check now covers both numbers and six rounds of 100. |
+
+### Full reply, word for word
+#### Blockers
+
+None found.
+
+**Review 6’s blocker is resolved.** `docs/before-launch.md:20` now requires both Supabase Auth and the email provider to support at least 1,000 emails an hour. That covers 100 new members requesting six codes each, with 400 emails to spare.
+
+Nothing is hosted yet, and completing the checklist is mandatory before real members join. I therefore consider the configuration requirement sufficient for this review. Actual hosted capacity remains unverified.
+
+#### Not blockers
+
+##### 1. Returning members can receive the wrong waiting advice
+
+**Files** `src/features/auth/api.ts:39–42`, `src/features/auth/messages.ts:8`, `src/features/auth/__tests__/api.test.ts:52–57`
+
+Supabase uses `over_email_send_rate_limit` for both an individual email cooldown and exhaustion of the shared email allowance. I confirmed this in [Supabase Auth’s email implementation](https://github.com/supabase/auth/blob/master/internal/api/mail.go).
+
+If the shared allowance runs out, a returning member requesting a code is told to wait one minute. They may retry and receive the same answer. New members correctly receive the more general `busy` message.
+
+This affects both the initial request and resend. Returning members have no database address reservation to release.
+
+**Likelihood** — Very low among 100 people with the required hosted allowance.
+
+**Confidence** — High.
+
+**Reproduced** — No. Verified by tracing both implementations.
+
+**Suggested change** — Use wording that accommodates either cause for returning members, or distinguish the causes where Auth provides reliable information. Update the corresponding test.
+
+##### 2. The hosted capacity check could pass with the old allowance
+
+**File** `docs/before-launch.md:20`
+
+Asking for one code each for 100 different addresses would also succeed with the previously inadequate 300-email allowance. If the hosted configuration were entered incorrectly, that exercise alone would not reveal it.
+
+The explicit requirement to configure 1,000 emails an hour remains sufficient, so this is a verification gap.
+
+**Likelihood** — Low among 100 people. It requires a configuration mistake before launch.
+
+**Confidence** — High.
+
+**Reproduced** — No. Arithmetic and checklist inspection.
+
+**Suggested change** — Require confirmation of both configured allowances and a load exercise covering six rounds of 100 requests, respecting the cooldown.
+
+##### Other checks
+
+| Check | Assessment |
+|---|---|
+| New-address `busy` | Correct. `sendOutcome` recognizes the refusal, `mustRelease` requires release, and `join` attempts release before returning `busy`. |
+| Address reservation | The matching reservation is deleted and its address count refunded. The network marker intentionally remains. The previously documented late-failure exception remains. |
+| Initial request | `busy` displays the waiting message and allows entry of an existing code. |
+| Resend | `busy` displays the waiting message without preventing verification. |
+| Read-only email field | Correct. Validation happens before locking. Success, refusal and thrown errors all reach `finally`, which restores editing. No new permanent lockout found. |
+| Full sign-up change | No additional blockers found in the migrations, account cleanup, permissions, network counting, reserved usernames or authentication flow. |
+| Weakened tests | No substantive weakening found. The deferred-refusal test was replaced with a deferred-success test checking that editing is disabled and restored. The separate refusal-address test remains. |
+
+I reviewed both requested diff ranges and the review 6 replies. This was a static review. I changed nothing, ran no builds, containers or test suites, and opened neither private environment file.
+
+Verdict: blockers 0
