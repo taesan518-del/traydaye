@@ -93,7 +93,14 @@ delete from private.code_sends;
 delete from private.code_limits;
 insert into auth.users (id, email, email_confirmed_at, aud, role)
 select gen_random_uuid(), 'back' || n || '@limits.example.test', now(), 'authenticated', 'authenticated' from generate_series(1, 100) n;
-select is((select count(*)::int from generate_series(1, 5) try, generate_series(1, 100) n where pg_temp.start('back' || n || '@limits.example.test') = 'client'), 500,
+create temp table tries (try int, answer text);
+do $$ begin
+  -- One round after another: a plain join would ask once for each member and reuse the answer.
+  for i in 1..5 loop
+    insert into tries select i, pg_temp.start('back' || n || '@limits.example.test') from generate_series(1, 100) n;
+  end loop;
+end $$;
+select is((select count(*)::int from tries where answer = 'client'), 500,
   'a class of 100 members can each try five times');
 select is(pg_temp.used('network'), 100, 'and each counts once');
 select is(pg_temp.start('back1@limits.example.test', 'home'), 'client', 'on another network they are answered');
