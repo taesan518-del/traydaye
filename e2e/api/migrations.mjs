@@ -76,6 +76,15 @@ try {
       check('one adds a last name and username', join(A, 'alexlee'), 'joined');
       finished = members();
     }
+    if (file.startsWith('20261225001100')) {
+      // A member whose username is reserved from now on keeps it.
+      run(`update public.profiles set username = 'admin' where id = '${A}'`);
+      migrate(file);
+      check('reserving usernames takes none away', run(`select username from public.profiles where id = '${A}'`), 'admin');
+      check('and San can put it right in the dashboard', run(`select private.claim_username('admin', 'alexlee')`), '@admin is now @alexlee.');
+      check('members are otherwise as they were', members(), finished);
+      return;
+    }
     migrate(file);
     if (file.startsWith('20261225001000')) {
       check('the friends migration keeps names, usernames and outfits', members(), finished);

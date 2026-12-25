@@ -6,8 +6,7 @@ San, 24 Dec 2026: no real member is invited until everything here is done. Each 
 | # | From | What could happen | How | Fix |
 |---|---|---|---|---|
 | 1 | 02b, review 3, finding 4 | Photo checks and clean-up run late for a moment. No photo is shown for longer, because links have their own cutoff. | The scheduled job that retries checks reaches a tray that is locked by something else, such as a save, and waits for it before going on to other members' trays. | Skip a locked tray and pick it up a minute later (`skip locked`), then read the deadline again. Handle expired photos in a transaction of their own. |
-| 2 | 03, Claude Code | Someone makes the app send code emails to many addresses that aren't theirs, or uses up the hourly email allowance so that real people can't join. | Each address is limited to one code a minute, but one person can ask for many addresses. | Set Auth's hourly email limit on the hosted project, and turn on Supabase's captcha or add a limit per network address to `join`. |
-| 3 | 03, review 1, finding 5 | Someone who types another person's email address learns whether it has a TrayDaye account. | The app, and Supabase Auth behind it, answers differently for a new address and a member's. | San decides whether this is fine for the pilot. If not, send every code from the server and always give the same answer. |
+| 2 | 04, San | Nobody tells San when a member reports someone. | Reports wait in the dashboard until San looks. | Once the email provider is set up, email San when a report arrives. San asked for this on 25 Dec 2026. |
 
 ## To test or set up
 | # | What | Who |
@@ -16,9 +15,15 @@ San, 24 Dec 2026: no real member is invited until everything here is done. Each 
 | 2 | Read https://ai.google.dev/gemini-api/terms | San |
 | 3 | On the hosted project: set `GEMINI_API_KEY` as an Edge Function secret. | San |
 | 4 | On the hosted project: check that a late photo upload is refused (slice 02a, question 2). | Claude Code, once San sets the project up |
-| 5 | On the hosted project: set up an email provider for the sign-in codes, with the 6-digit template and at least 60 seconds between codes for one address. The built-in one sends only a few an hour. | San and Claude Code |
+| 5 | On the hosted project: set up an email provider for the sign-in codes, with the 6-digit template and at least 60 seconds between codes for one address. The built-in one sends only 2 an hour. Raise Auth's hourly email limit to at least 200, or a class that joins together runs out of codes. | San and Claude Code |
 | 6 | On the hosted project: check that the gateway tests login tokens for `delete-account` (slice 01, Unsure 14). | Claude Code, once San sets the project up |
 | 7 | On the hosted project, once San has joined with their own account: run `select private.set_welcome_friend('sans_username');` in the SQL editor. Until then nobody is offered San as a first friend. | San |
-| 8 | Read member reports within 24 hours: `select * from private.reports_to_read;` in the SQL editor. Nothing tells San when one arrives. | San |
+| 8 | Read member reports within 24 hours: `select * from private.reports_to_read;` in the SQL editor. Nothing tells San when one arrives until To fix 2 is done. | San |
+| 9 | On the hosted project: check that `join` counts each network by its real address. Ask for codes from two networks, and once with forged `cf-connecting-ip`, `x-real-ip` and `x-forwarded-for` headers, then look at `private.code_limits`. If everyone shared one count, 150 requests an hour would be the limit for the whole pilot. | Claude Code, once San sets the project up |
+| 10 | On the hosted project, once San has joined: run `select private.claim_username('their_username', 'san');` in the SQL editor. | San |
+
+## Decided
+- **An email address shows whether it has an account.** Fine for the pilot (San, 25 Dec 2026), now that a network can ask only 150 times an hour. Supabase Auth's own endpoint answers the same way, with its own limit of 30 requests in 5 minutes for each network.
+- **Code emails** are limited for each address and network (`20261225001100`).
 
 The features due before launch are in docs/spec.md.

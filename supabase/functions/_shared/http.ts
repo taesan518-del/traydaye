@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type User } from 'npm:@supabase/supabase-js@2';
 
 import { refusedToken } from './auth.ts';
+import { networkOf } from './network.ts';
 
 // Shared helpers for TrayDaye Edge Functions.
 // Never log request bodies, headers, emails, codes or tokens (docs/privacy-rules.md).
@@ -43,6 +44,15 @@ export async function callerFrom(req: Request): Promise<User | null> {
   if (!error) return data.user;
   if (refusedToken(error.status)) return null;
   throw error;
+}
+
+/** A keyed hash of the network a request came from. The address itself is never stored or logged. */
+export async function networkKey(req: Request): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(serviceKey), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const network = networkOf((name) => req.headers.get(name));
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(`network:${network}`));
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Answers 500, and logs only the step and code, if anything the handler doesn't catch goes wrong. */

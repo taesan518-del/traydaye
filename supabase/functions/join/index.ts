@@ -1,17 +1,19 @@
-import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
+import { admin, callerFrom, json, logFailure, networkKey, readBody } from '../_shared/http.ts';
 import { mustRelease, sendOutcome } from '../_shared/send.ts';
 
 // The only way to create a TrayDaye account (docs/data-model.md, "Open sign-up slice").
 //
 // Actions:
-//   start    (signed out)  { email } -> { status: started, email: sent | recently_sent | client }
+//   start    (signed out)  { email } -> { status: started, email: sent | recently_sent | client
+//                                                              | address_limit | network_limit }
 //            A new address becomes an unconfirmed, invited Auth user, and Auth's invite email carries
 //            the 6-digit code. Entering that code is what confirms the address. The email is
 //            reserved in the database before Auth is contacted, so overlapping starts send one a
 //            minute per address. `client` means the address already has a confirmed account, so the
 //            app asks Auth for the normal sign-in code. Auth's own public endpoint gives the same
 //            answer to anyone who asks for a sign-in code. Accounts that never join are removed
-//            after an hour.
+//            after an hour. An address gets at most 6 emails an hour, and a network 150 requests an
+//            hour, members' included (San, 25 Dec 2026).
 //   complete (signed in)   { first_name, last_name, username, app_version, platform }
 //            -> { status: joined | already_member | invalid_name | invalid_username | username_taken
 //                         | email_unverified | invalid_client | account_deleting }
@@ -20,7 +22,7 @@ import { mustRelease, sendOutcome } from '../_shared/send.ts';
 const MAX_EMAIL_LENGTH = 254;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Prepared = { send: 'invite'; send_id: string } | { send: 'client' | 'none' };
+type Prepared = { send: 'invite'; send_id: string } | { send: 'client' | 'none' | 'address_limit' | 'network_limit' };
 
 /** A string the database can judge, or null. */
 function text(value: unknown, maxLength: number): string | null {
@@ -37,11 +39,12 @@ Deno.serve(async (req) => {
         const email = text(body.email, MAX_EMAIL_LENGTH)?.trim().toLowerCase();
         if (!email || !EMAIL_PATTERN.test(email)) return json(400, { error: 'bad_request' });
 
-        const { data, error } = await admin.rpc('prepare_signup', { p_email: email });
+        const { data, error } = await admin.rpc('prepare_signup', { p_email: email, p_network: await networkKey(req) });
         if (error) throw error;
         const plan = data as Prepared;
         if (plan.send === 'client') return json(200, { status: 'started', email: 'client' });
         if (plan.send === 'none') return json(200, { status: 'started', email: 'recently_sent' });
+        if (plan.send !== 'invite') return json(200, { status: 'started', email: plan.send });
 
         const { data: invited, error: inviteError } = await admin.auth.admin.inviteUserByEmail(email);
         const outcome = sendOutcome(inviteError, Boolean(invited?.user));

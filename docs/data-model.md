@@ -289,9 +289,9 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-`account_deletions` and `code_sends` support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
+`account_deletions` and `code_sends` support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `code_limits` came on 25 Dec 2026, when San asked for limits on code emails. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
-- None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
+- None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived. A network is kept only as a hash keyed with the server's secret.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
 
 #### account_deletions
@@ -312,8 +312,22 @@ Reserves each new member's code email before Auth is asked to send it, so an add
 | email_hash | bytea PK | SHA-256 hash of the address |
 | send_id | uuid | identifies the attempt, so only that attempt can release it after a failed send |
 | reserved_at | timestamptz | |
+| network | text | the network it was counted for, as in `code_limits`, so a failed send can be taken off the count |
 
 - **Kept:** it stops another email for one minute. The cleanup job, which runs every 15 minutes, then deletes it, so a hash is kept for up to about 16 minutes. A send that Auth reports as failed is deleted at once, and so is one whose address deletes its account.
+
+#### code_limits
+Counts requests for a code, for each address and each network, in the hour that starts with the first one.
+
+| column | type | notes |
+|---|---|---|
+| kind | text | `address` or `network`; composite PK with subject |
+| subject | text | SHA-256 hash of the address, or keyed hash of the network |
+| window_start | timestamptz | when the hour began |
+| used | integer | |
+
+- **Limits:** 6 emails for one address, 150 requests for one network (one IPv4 address, or one IPv6 /64). A send that failed isn't counted.
+- **Kept:** the cleanup job deletes a count once its hour is over, so for up to about 75 minutes. Deleting an account deletes its address's count at once.
 
 #### deleted_saves
 Remembers which saves were deleted, so a late copy of a save can't bring its tray back.
@@ -383,8 +397,9 @@ Built in slice 03 (`20261225000100`). There are no invites.
 - **Joining** (`join_traydaye`) follows the locking rule above. In one transaction it checks that the account is live, verified and not already a member, then creates the profile with the name and username, and the `sign_up` event. The starter items and founding sunglasses come with the avatar slice.
 - **`first_name` and `last_name`:** 1 to 30 characters each. Letters, spaces, hyphens and apostrophes only, starting with a letter. Curly apostrophes become straight, and extra spaces go.
 - **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username is taken", and nothing about who has it. It becomes free again when its account is deleted.
+- **Reserved usernames** (`20261225001100`): names that could pass for San or TrayDaye, such as `admin`, `support`, `traydaye` and `san`, with underscores, extra digits or lookalike digits (`s_a_n`, `san1`, `adm1n`). They are refused like a taken one. Names that only contain one, such as `sandra`, are free. San joins with any free username, then runs `select private.claim_username('their_username', 'san');` in the SQL editor.
 - **Half-finished sign-ups** carry on at the names screen, on the same phone or after signing in again.
-- **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
+- **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), 6 emails an hour for an address that hasn't joined, 150 requests an hour for a network (`code_limits`), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
 - **Accounts made with invites** existed only in local databases. The migration deletes nobody: such a member keeps their first name and is asked for a last name and username next time, with no second `sign_up` event. The local ones were then cleared by hand.
 
 ## Friends slice
@@ -463,6 +478,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | send_holds | `start_send` only | `delete-account` | `delete-account` | Account cascade only |
 | photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
 | code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release, account deletion and cleanup |
+| code_limits | Sign-up start only | Sign-up start | Sign-up start and failed-send release | Account deletion and cleanup |
 
 `bite_counts`:
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.
