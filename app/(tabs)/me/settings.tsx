@@ -30,7 +30,7 @@ export default function SettingsScreen() {
   function confirmDelete() {
     Alert.alert(
       'Delete your account?',
-      "This removes your profile, trays and photos straight away. You can join again later, but as a new member.",
+      "This removes your profile, friends, trays and photos straight away. You can join again later, but as a new member.",
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void onDelete() },
@@ -46,8 +46,14 @@ export default function SettingsScreen() {
         testID="privacy-link"
         onPress={() => router.push('/me/privacy')}
       />
+      <Button
+        title="Blocked members"
+        kind="secondary"
+        testID="blocked-link"
+        onPress={() => router.push('/me/blocked')}
+      />
       <Button title="Sign out" kind="secondary" testID="sign-out" onPress={() => void signOut()} />
-      <Body>Deleting your account removes your profile, trays and photos, and signs you out on every device.</Body>
+      <Body>Deleting your account removes your profile, friends, trays and photos, and signs you out on every device.</Body>
       <ErrorText testID="delete-error">{unconfirmed ? DELETE_UNCONFIRMED_MESSAGE : null}</ErrorText>
       <Button
         title={unconfirmed ? 'Try deleting again' : 'Delete account'}

@@ -10,9 +10,9 @@ delete from storage.objects where bucket_id = 'tray-photos';
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated'),
   ('00000000-0000-0000-0000-0000000000b2', 'stranger@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, first_name, friend_code) values
-  ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222'),
-  ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333');
+insert into public.profiles (id, first_name) values
+  ('00000000-0000-0000-0000-0000000000a1', 'Alex'),
+  ('00000000-0000-0000-0000-0000000000b2', 'Bea');
 insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) values
   ('10000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), 'exam', '2026-12-20'),
   ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000000a1', gen_random_uuid(), 'endo', '2026-12-20'),

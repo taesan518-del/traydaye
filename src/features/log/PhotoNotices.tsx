@@ -29,11 +29,16 @@ export function PhotoNotices({ onFound }: { onFound?: () => void }) {
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      let asked = 0;
+      let answered = 0;
       const look = () => {
+        const mine = ++asked;
         // If this fails, the notice waits for the next time.
         fetchNotices().then(
           (found) => {
-            if (!active) return;
+            // A slow answer never replaces that of a later look.
+            if (!active || mine < answered) return;
+            answered = mine;
             setNotices(found.filter((notice) => !seen.current.has(notice.id)));
             if (found.some((notice) => !known.current.has(notice.id))) onFound?.();
             found.forEach((notice) => known.current.add(notice.id));

@@ -4,7 +4,7 @@ select plan(25);
 delete from auth.users;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'owner@example.test', now(), 'authenticated', 'authenticated');
-insert into public.profiles (id, first_name, friend_code) values ('00000000-0000-0000-0000-0000000000a1', 'Alex', 'AAAA2222');
+insert into public.profiles (id, first_name) values ('00000000-0000-0000-0000-0000000000a1', 'Alex');
 
 create temp sequence n;
 create function pg_temp.log(p_date date, p_category text default 'exam') returns uuid language sql as $$

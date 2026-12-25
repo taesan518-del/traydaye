@@ -10,6 +10,7 @@ export default function MeScreen() {
     <Screen testID="me-screen" underHeader>
       <Body testID="me-name">{`${profile?.first_name} ${profile?.last_name}`}</Body>
       <Body testID="me-username">{`@${profile?.username}`}</Body>
+      <Button title="Friends" testID="friends-link" onPress={() => router.push('/me/friends')} />
       <Button title="Settings" kind="secondary" testID="settings-link" onPress={() => router.push('/me/settings')} />
     </Screen>
   );

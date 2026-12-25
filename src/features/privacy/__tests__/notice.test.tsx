@@ -15,8 +15,11 @@ it('says that every photo is sent to Google’s Gemini, and what happens then', 
 
 // docs/privacy-rules.md, "External processing": all of it before any real member joins.
 it.each([
-  ['who can find a member, and by what', /Every member can find you by your name or username, and see your name, username and avatar/],
+  ['that code requests are counted, and for how long', /count requests for sign-in codes by email address and by network, in scrambled form, for about an hour/],
+  ['who can find a member, and by what', /Every member can find you by your name or username, and see your name, username and avatar, unless one of you has blocked the other/],
   ['that San can see names', /San.*can see members’ names/],
+  ['what is kept about friends, blocks and reports', /who you are friends with, who you have asked, and who you have blocked.*San sees who reported whom.*What you search for isn’t kept/],
+  ['what stays after deleting', /Only a count of reports by reason is kept/],
   ['where the data is', /stored in Sydney/],
   ['what is counted, and where', /PostHog.*EU.*random code that stands for your account, and one for the tray.*results of checking your private photos are never included/],
   ['that everything carries over', /your account, trays, totals and friends carry over to the released app/],

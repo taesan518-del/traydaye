@@ -97,6 +97,8 @@ async function joining() {
   check('so is a username that is not text', odd.data.status === 'invalid_username', odd);
   const old = await complete(token, { username: handle('mina'), app_version: '0.0.1' });
   check('and an unknown build', old.data.status === 'invalid_client', old);
+  const reserved = await complete(token, { username: 'S_a_n' });
+  check('a name that could pass for San is refused like a taken one', JSON.stringify(reserved.data) === '{"status":"username_taken"}', reserved);
   const joined = await complete(token, { username: handle('MINA') });
   check('then the names are accepted', joined.data.status === 'joined', joined);
   const mine = await profile(token);
@@ -142,6 +144,34 @@ async function confirmedMeanwhile() {
   check('and its hash is not kept', sql(`select count(*) from private.code_sends where email_hash = private.email_hash('${email}')`) === '0');
 }
 
+/** The limits, through the real function. The counts belong to this Mac's own network, so they are put back. */
+async function limits() {
+  const startFrom = async (email, headers) =>
+    (await (await fetch(`${URL_}/functions/v1/join`, {
+      method: 'POST',
+      headers: { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify({ action: 'start', email }),
+    })).json()).email;
+  sql("delete from private.code_limits where kind = 'network'");
+  const email = address('often');
+  check('a code is sent', (await startFrom(email)) === 'sent');
+  const row = sql("select subject || ' ' || used from private.code_limits where kind = 'network'");
+  check('and counted once for the network, as a keyed hash', /^[0-9a-f]{64} 1$/.test(row), row);
+  sql(`update private.code_sends set reserved_at = reserved_at - interval '61 seconds' where email_hash = private.email_hash('${email}');
+    update private.code_limits set used = 6 where kind = 'address' and subject = encode(private.email_hash('${email}'), 'hex')`);
+  check('an address that was sent six in an hour gets no more', (await startFrom(email)) === 'address_limit' && (await inbox(email)).length === 1);
+  check('but its last code still works', Boolean((await verify(email, await otp(email))).data.access_token));
+  check('and then it signs in like any member', (await startFrom(email)) === 'client');
+  sql("update private.code_limits set used = 150 where kind = 'network'");
+  check('a network over its limit gets no code for a new address', (await startFrom(address('late'))) === 'network_limit' && users(address('late')) === '0');
+  sql(`insert into auth.users (instance_id, id, email, email_confirmed_at, aud, role, confirmation_token, recovery_token, email_change_token_new, email_change, created_at, updated_at)
+    values ('00000000-0000-0000-0000-000000000000', gen_random_uuid(), '${address('member')}', now(), 'authenticated', 'authenticated', '', '', '', '', now(), now())`);
+  check('nor learns whether an address has an account', (await startFrom(address('member'))) === 'network_limit');
+  check('but a member it was already answered about can try again', (await startFrom(email)) === 'client');
+  check('and cannot get round it by forging where it is', (await startFrom(address('late'), { 'X-Forwarded-For': '203.0.113.9', 'X-Real-IP': '203.0.113.9' })) === 'network_limit');
+  sql("delete from private.code_limits where kind = 'network'");
+}
+
 function forged() {
   const part = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
   const body = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: randomUUID(), role: 'authenticated', aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })}`;
@@ -150,6 +180,7 @@ function forged() {
 
 try {
   await confirmedMeanwhile();
+  await limits();
   const [mina, bo] = await Promise.all([joining(), another('bo', handle('bo')), overlapping()]);
   check('a second member joins', bo.result.data.status === 'joined', bo.result);
   const cy = await another('cy', handle('Mina').toUpperCase());
@@ -188,6 +219,7 @@ try {
   check('an account being deleted cannot be signed in to with its old session', (await call('/auth/v1/user', cy.token, undefined, 'GET')).status >= 400);
   check('and the app can finish it', (await remove(cy.token)).data.status === 'deleted' && users(cy.email) === '0');
 } finally {
+  sql(`delete from private.code_limits where split_part(subject, ':', 1) in (select encode(private.email_hash(email), 'hex') from auth.users where email like '%-${run}@join.example.test')`);
   sql(`delete from private.code_sends where email_hash in (select private.email_hash(email) from auth.users where email like '%-${run}@join.example.test')`);
   sql(`delete from auth.users where email like '%-${run}@join.example.test'`);
 }

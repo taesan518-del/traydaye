@@ -6,11 +6,15 @@ export const GEMINI_SHORT = 'Each photo is sent to Google’s Gemini to check it
 export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   {
     heading: 'Your account',
-    body: 'We keep your email address, your first and last name and your username. Your email is only used to sign you in, and other members never see it.',
+    body: 'We keep your email address, your first and last name and your username. Your email is only used to sign you in, and other members never see it. To stop misuse, we count requests for sign-in codes by email address and by network, in scrambled form, for about an hour.',
   },
   {
     heading: 'Who can find you',
-    body: 'Every member can find you by your name or username, and see your name, username and avatar. San, who runs TrayDaye, can see members’ names too.',
+    body: 'Every member can find you by your name or username, and see your name, username and avatar, unless one of you has blocked the other. San, who runs TrayDaye, can see members’ names too.',
+  },
+  {
+    heading: 'Friends, blocks and reports',
+    body: 'We keep who you are friends with, who you have asked, and who you have blocked. Friends can’t see the trays in your log. If you report someone, San sees who reported whom and why. The person isn’t told. What you search for isn’t kept.',
   },
   {
     heading: 'Your photos',
@@ -38,6 +42,6 @@ export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   },
   {
     heading: 'Deleting',
-    body: 'You can delete any tray, or your whole account in Settings. Both remove the photos.',
+    body: 'You can delete any tray, or your whole account in Settings. Both remove the photos. Deleting your account also removes your friends, requests, blocks and reports. Only a count of reports by reason is kept.',
   },
 ];

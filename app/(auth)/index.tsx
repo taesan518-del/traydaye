@@ -1,10 +1,22 @@
 import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 
-import { requestCode } from '@/features/auth/api';
-import { INVALID_EMAIL_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '@/features/auth/messages';
+import { requestCode, type CodeResult } from '@/features/auth/api';
+import {
+  BUSY_MESSAGE,
+  INVALID_EMAIL_MESSAGE,
+  NETWORK_LIMIT_MESSAGE,
+  NETWORK_MESSAGE,
+  WAIT_TO_RESEND_MESSAGE,
+} from '@/features/auth/messages';
 import { isValidEmail, normalizeEmail } from '@/features/auth/validation';
 import { Body, Button, ErrorText, Field, Screen, Title } from '@/lib/ui';
+
+const REFUSALS: Partial<Record<CodeResult, string>> = {
+  wait: WAIT_TO_RESEND_MESSAGE,
+  busy: BUSY_MESSAGE,
+  network_limit: NETWORK_LIMIT_MESSAGE,
+};
 
 /** Step 1, for new and returning members alike: the email address. */
 export default function EmailScreen() {
@@ -12,11 +24,14 @@ export default function EmailScreen() {
   const [input, setInput] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The address a code was refused for. An earlier code to it may still work.
+  const [refused, setRefused] = useState<string | null>(null);
 
   async function onContinue() {
     if (busy) return;
     const email = normalizeEmail(input);
     setError(null);
+    setRefused(null);
     if (!isValidEmail(email)) {
       setError(INVALID_EMAIL_MESSAGE);
       return;
@@ -24,9 +39,13 @@ export default function EmailScreen() {
     setBusy(true);
     try {
       const result = await requestCode(email);
+      const refusal = REFUSALS[result];
       if (result === 'invalid_email') setError(INVALID_EMAIL_MESSAGE);
-      else if (result === 'wait') setError(WAIT_TO_RESEND_MESSAGE);
-      // recently_sent: the code that went out under a minute ago still works.
+      else if (refusal) {
+        setError(refusal);
+        setRefused(email);
+      }
+      // recently_sent and address_limit: the last code that went out still works.
       else router.push({ pathname: '/verify', params: { email } });
     } catch {
       setError(NETWORK_MESSAGE);
@@ -45,6 +64,8 @@ export default function EmailScreen() {
         testID="email-input"
         value={input}
         onChangeText={setInput}
+        // So that the answer is always about the address in the box.
+        editable={!busy}
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
@@ -55,6 +76,14 @@ export default function EmailScreen() {
       />
       <ErrorText testID="email-error">{error}</ErrorText>
       <Button title="Send code" testID="email-continue" busy={busy} onPress={() => void onContinue()} />
+      {refused && refused === normalizeEmail(input) ? (
+        <Button
+          title="I already have a code"
+          kind="secondary"
+          testID="have-code"
+          onPress={() => router.push({ pathname: '/verify', params: { email: refused } })}
+        />
+      ) : null}
       <Button title="Privacy notice" kind="secondary" testID="privacy-link" onPress={() => router.push('/privacy')} />
     </Screen>
   );

@@ -8,7 +8,7 @@
 5. A reverse wave sent before the current friendship was accepted doesn't make a new wave a "wave back".
 
 ## Status
-San decided on 23 Dec 2026 to replace invites with open sign-up, and to add member search. The order is in docs/spec.md. Open sign-up is built (slice 03). "Friends slice" below is planned: where it differs from the rest of this file, it applies once it is merged.
+San decided on 23 Dec 2026 to replace invites with open sign-up, and to add member search. The order is in docs/spec.md. Open sign-up is built (slice 03), and so is the friends slice (slice 04).
 
 ## Invariants
 
@@ -48,9 +48,8 @@ Concurrency and updates:
 | first_name | text | entered when joining; clients cannot change it afterwards |
 | last_name | text null | as `first_name`; missing only for someone who joined with an invite, until they next open the app |
 | username | text unique null | chosen when joining; clients cannot change it afterwards; missing only together with `last_name` |
-| friend_code | text unique | current code only: random, 8 characters; readable by its owner only. Never shown or used, and removed by the friends slice |
 | outfit | jsonb | map from a subset of `head`, `face`, `body` to owned outfit_items IDs in the matching slot; extra keys, nested values and unknown items are rejected |
-| welcome_answered_at | timestamptz null | friends slice; set once when the member answers the welcome offer |
+| welcome_answered_at | timestamptz null | set once when the member answers the welcome offer |
 | deleting_at | timestamptz null | set by the deletion service |
 
 ### friendships
@@ -290,9 +289,9 @@ Delivery rules:
 - Sending stops when an account is frozen, and in-flight sends finish before the PostHog deletion.
 
 ### Private service tables
-`account_deletions` and `code_sends` support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
+`account_deletions` and `code_sends` support sign-up and account deletion. San approved listing them here on 22 Dec 2026. `code_limits` came on 25 Dec 2026, when San asked for limits on code emails. `deleted_saves` and `photo_sweeper` came with slice 02a, and `replaced_trays` and `send_holds` with slice 02b.
 - **The app can't read or write them.** They are in the `private` schema, which the API doesn't expose. RLS is on with no policies, and `anon`, `authenticated` and `service_role` have no privileges on them. Only the database's own checked functions, triggers and cleanup jobs use them.
-- None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived.
+- None of them holds a name, an email address or a raw IP address. `email_hash` isn't secret from someone who already knows the address, so its rows are short-lived. A network is kept only as a hash keyed with the server's secret.
 - Cleanup jobs run every 15 minutes, so a row can outlast the limits below by up to about 15 minutes.
 
 #### account_deletions
@@ -315,6 +314,19 @@ Reserves each new member's code email before Auth is asked to send it, so an add
 | reserved_at | timestamptz | |
 
 - **Kept:** it stops another email for one minute. The cleanup job, which runs every 15 minutes, then deletes it, so a hash is kept for up to about 16 minutes. A send that Auth reports as failed is deleted at once, and so is one whose address deletes its account.
+
+#### code_limits
+Counts requests for a code, for each address and each network, in the hour that starts with the first one.
+
+| column | type | notes |
+|---|---|---|
+| kind | text | `address`, `network` or `counted`; composite PK with subject |
+| subject | text | SHA-256 hash of the address, or keyed hash of the network. For `counted`, both: this address is already counted for this network. |
+| window_start | timestamptz | when the hour began |
+| used | integer | |
+
+- **Limits:** 6 emails for an address that hasn't joined, and 150 different addresses, new or members', for one network (one IPv4 address, or one IPv6 /64). An address counts for a network once an hour, however often it asks. A send that failed isn't counted for the address.
+- **Kept:** the cleanup job deletes a count once its hour is over, so for up to about 75 minutes. Deleting an account deletes its address's count at once.
 
 #### deleted_saves
 Remembers which saves were deleted, so a late copy of a save can't bring its tray back.
@@ -383,28 +395,57 @@ Built in slice 03 (`20261225000100`). There are no invites.
 - **The email is verified first.** An account is unverified until the emailed 6-digit code is entered. No session can reach pilot data until joining finishes.
 - **Joining** (`join_traydaye`) follows the locking rule above. In one transaction it checks that the account is live, verified and not already a member, then creates the profile with the name and username, and the `sign_up` event. The starter items and founding sunglasses come with the avatar slice.
 - **`first_name` and `last_name`:** 1 to 30 characters each. Letters, spaces, hyphens and apostrophes only, starting with a letter. Curly apostrophes become straight, and extra spaces go.
-- **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username is taken", and nothing about who has it. It becomes free again when its account is deleted.
+- **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username isn’t available", and nothing about who has it. It becomes free again when its account is deleted.
+- **Reserved usernames** (`20261225001100`): names that could pass for San or TrayDaye, such as `admin`, `support`, `traydaye` and `san`, with underscores, extra digits or lookalike digits (`s_a_n`, `san1`, `the_san`, `adm1n`). They are refused like a taken one. Names that only contain one, such as `sandra`, are free. San joins with any free username, then runs `select private.claim_username('their_username', 'san');` in the SQL editor.
 - **Half-finished sign-ups** carry on at the names screen, on the same phone or after signing in again.
-- **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
+- **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), 6 emails an hour for an address that hasn't joined, 150 addresses an hour for a network (`code_limits`), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
 - **Accounts made with invites** existed only in local databases. The migration deletes nobody: such a member keeps their first name and is asked for a last name and username next time, with no second `sign_up` event. The local ones were then cleared by hand.
 
 ## Friends slice
-Not built yet. It comes after open sign-up.
+Built in slice 04. Clients can't read or write `friendships`, `blocks`, `reports` or `report_reasons`. Everything goes through functions that take the caller from the session.
 
-`search_members(query)`:
-- Only live members can call it. It is rate-limited.
+| Function | Answers |
+|---|---|
+| `search_members(query)` | up to 20 people, or `too_short`, `rate_limited`, `not_member` |
+| `member_card(id)` | one person, or null |
+| `my_connections()` | friends, requests received and requests sent |
+| `send_friend_request(id)` | `sent`, `received` (they asked first), `friends`, `not_found`, `rate_limited` |
+| `answer_friend_request(id, accept)` | `friends`, `declined`, `not_found` |
+| `cancel_friend_request(id)`, `remove_friend(id)` | what is left: `none` or `friends` |
+| `welcome_offer()`, `answer_welcome(id, accept)` | San or null; `friends`, `declined`, `answered`, `not_found` |
+| `block_member(id)`, `unblock_member(id)`, `my_blocks()` | `blocked`, `unblocked`, the caller's own blocks |
+| `report_member(id, reason)` | `reported`, `not_found`, `invalid_reason`, `rate_limited` |
+
+- **What one member sees of another:** `id`, first and last name, username, and how the two stand (`none`, `sent`, `received`, `friends`). Never an email address. The outfit joins when avatars are drawn.
+- **Hidden and missing look the same:** someone who doesn't exist, hasn't finished joining, is being deleted, or has a block with the caller in either direction gives the same answer.
+- **Locking:** every change to a pair holds both `auth.users` rows, lowest ID first, and then a lock on the unordered pair. Account deletion takes its user exclusively, so it waits for the change or the change finds nobody.
+
+Search:
 - It ignores capitals and matches from the start of `first_name`, `last_name`, the two together with a space, or `username`. "Min" finds Mina. It doesn't match the middle of a name.
-- It needs at least 2 characters and returns at most 20 people, so it can't be used to list everyone at once.
-- It returns only `id`, name, username and the equipped-outfit rendering data. It never returns an email address.
-- It leaves out the caller, accounts being deleted, and anyone with a block in either direction. A blocked person gets the same empty result as for a name that doesn't exist.
+- It needs at least 2 characters, so it can't be used to list everyone at once. An @ in front of a username is ignored.
 - The search text isn't stored or logged.
 
-Welcome offer:
-- San's account ID is a server-side setting. The app never sends it. The offer shows San's name, username and avatar.
-- `answer_welcome(accept)` works once per member and sets `welcome_answered_at`.
-- Yes creates an `accepted` friendship under the pair lock, with the new member as requester. It is refused if either account isn't live or a block exists. No creates nothing.
+Requests:
+- Asking someone who has already asked you returns `received`. It never makes the two friends by itself.
+- Declining and withdrawing remove the row, and the other person isn't told. They can ask again.
 
-Tests it needs, besides those below: each kind of name match, a middle-of-name miss, both sides of a block, an account being deleted, a signed-out caller, a caller who hasn't finished joining, the returned fields, a request to someone who has blocked the caller, and a second welcome answer.
+Limits (`member_limits`): 60 searches a minute, 30 requests an hour and 20 reports an hour for each member.
+
+Welcome offer:
+- San's account is a server-side setting (`welcome_friend`). San sets it in the Supabase SQL editor with `select private.set_welcome_friend('username');`. The app only sends back the ID it was shown, which must still match. Until it is set, nobody sees an offer.
+- `answer_welcome(id, accept)` works once per member and sets `welcome_answered_at`.
+- Yes creates an `accepted` friendship, with the new member as requester. If a request is already waiting between the two, it becomes the friendship. It is refused, and nothing is recorded, if San's account isn't live or a block exists. No creates nothing.
+- A block with San, or a friendship with San that ends, closes an offer still waiting. After that the two need a request.
+
+Reports:
+- One open report for each reporter, person and reason. After San answers it, the same thing can be reported again.
+- San reads `private.reports_to_read` in the SQL editor, and answers with `update public.reports set status = 'actioned' where id = '...'`, or `'dismissed'`.
+- `tray_id` and tray reports come with the sharing slice.
+
+#### member_limits, welcome_friend
+Both are in the `private` schema, with no access for clients.
+- `member_limits` (`user_id`, `action`, `window_start`, `used`): one row for each member and action. It never holds what was searched for.
+- `welcome_friend` (`user_id`): at most one row. It goes if that account is deleted, and the offer stops.
 
 ## Access matrix
 
@@ -414,16 +455,18 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 |---|---|---|---|---|
 | analytics_delivery | Sender service; `privacy-check` and `set_bite` read the tray's `log` row internally (see Privileged operations) | Action services and `track` | Sender marks delivery once | Service after collection; account cascade |
 | profiles | Self in full; other live, unblocked members get id, name, username and equipped outfit, only through search, requests, friendships and the welcome offer; lifecycle service checks live status | Via joining | Self `outfit` only; welcome operation sets `welcome_answered_at`; service sets `deleting_at` | Account cascade only |
-| friendships | Unblocked endpoints | Via request, as pending | Via acceptance as above | Either endpoint; block trigger |
-| blocks | Blocker only | Via block, as self | None | Blocker only |
+| friendships | Via `my_connections`, `member_card` and search: unblocked endpoints | Via request, as pending; via the welcome offer, as accepted | Via acceptance, by the addressee | Via decline, cancel, remove or block, by either endpoint; account cascade |
+| blocks | Via `my_blocks`: blocker only | Via block, as self | None | Via unblock: blocker only; account cascade |
 | trays | Visible rows; the owner also sees their own `uploading` row; lifecycle service for its scoped work | Via owner reservation, as `uploading` | Owner changes category and `tray_date` (today or earlier) on saved live rows and sets `owner_notice_seen_at` once; lifecycle service makes every status change, including quarantine, and sets `next_check_at` | Via owner or San's moderation cleanup |
 | privacy_checks | Check service only (slice 02b) | Check service starts an attempt | Check service finalizes a pending attempt once | Tray cascade only |
 | bites | Biter or tray owner, while the tray is visible to both and they are still friends | Via `set_bite`, as self, on a friend's visible tray | None | Via `set_bite`, as self, under the same condition |
 | waves | Either endpoint while friends | Self as `from_id`, to a current friend, via the rate-limited operation | None | None |
 | wave_cooldowns | Wave operation only | Wave operation | Wave operation | Account cascade only |
 | hall_seen | Self as viewer, on a friend's visible tray | Same as SELECT | None | None |
-| reports | Reporter; San for moderation; deletion service for the tally | Via self, on another member's profile found through search, a request or a friendship, or a friend's visible tray | San changes status only | Account cascade only |
+| reports | San for moderation; deletion service for the tally | Via self, on another member's profile found through search, a request or a friendship, or a friend's visible tray | San changes status only | Account cascade only |
 | report_reasons | San and deletion service | Deletion service | Deletion service increments total | None |
+| member_limits | The limited functions only | The limited functions | The limited functions | Account cascade only |
+| welcome_friend | Welcome operations only | San, via `set_welcome_friend` | San | Account cascade only |
 | outfit_items | Self-owned items; grant service; San | San seeds the catalog | None | None |
 | user_outfit_items | Self; scoped grant and rendering operations | Joining or award trigger | None | Account cascade only |
 | achievements | Only those awarded to self; San; award operation | San seeds the catalog | None | None |
@@ -434,6 +477,7 @@ Each cell lists every allowed operation, including privileged workflows. "None" 
 | send_holds | `start_send` only | `delete-account` | `delete-account` | Account cascade only |
 | photo_sweeper | Sweep operations only | `save-tray` | `save-tray` and sweep operations | None |
 | code_sends | Sign-up start only | Sign-up start | Sign-up start | Failed-send release, account deletion and cleanup |
+| code_limits | Sign-up start only | Sign-up start | Sign-up start and failed-send release | Account deletion and cleanup |
 
 `bite_counts`:
 - It accepts only visible shared tray IDs and checks each one separately. Inaccessible IDs and missing IDs are both left out.
@@ -456,9 +500,11 @@ These run as definer or with the service role. Each reads only what is listed he
 | `my_log(month)` | the caller's trays, under RLS | nothing | totals, days, yearly categories and recent categories |
 | `privacy-check` and its recovery and expiry jobs (Edge) | the tray, its object, privacy_checks, the tray's `log` row (for `log_id` and build details) | trays, privacy_checks, the `share` outbox row, purge requests | nothing to clients |
 | wave operation | friendships, blocks, wave_cooldowns, profiles (live status) | waves, wave_cooldowns, the `wave` outbox row | nothing |
-| `search_members(query)` | profiles, blocks | nothing | id, name, username and equipped outfit of up to 20 matches |
-| friend request and acceptance | profiles (live status), friendships, blocks | friendships | nothing |
-| `answer_welcome(accept)` | profiles, friendships, blocks, San's account ID setting | friendships, `welcome_answered_at` | nothing |
+| `search_members(query)` | profiles, friendships, blocks | member_limits | id, name, username and relation of up to 20 matches |
+| friend request, answer, cancel, remove, block and unblock | profiles (live status), friendships, blocks | friendships, blocks, member_limits | how the two stand now |
+| `my_connections()`, `member_card(id)`, `my_blocks()`, `welcome_offer()` | profiles, friendships, blocks, San's account setting | nothing | id, name, username and relation |
+| `report_member(id, reason)` | profiles (live status), blocks | reports, member_limits | the outcome |
+| `answer_welcome(id, accept)` | profiles, friendships, blocks, San's account ID setting | friendships, `welcome_answered_at` | the outcome |
 | `track` (Edge) | profiles (live status of the caller) | the `hall_visit` outbox row | nothing |
 
 When a friendship ends, that pair's waves, Bites and hall markers are removed internally so they can't reappear if the two become friends again. This cleanup trigger is the only extra DELETE privilege on those three tables.

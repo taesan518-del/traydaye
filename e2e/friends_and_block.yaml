@@ -1,0 +1,105 @@
+# Two members: one asks, the other accepts, then blocks and unblocks.
+appId: com.traydaye.app
+name: Two members become friends, then one blocks the other
+---
+- runFlow: subflows/sign_up.yaml
+- evalScript: ${output.firstEmail = output.email}
+- evalScript: ${output.firstUsername = output.username}
+- runFlow: subflows/sign_up.yaml
+- evalScript: ${output.secondEmail = output.email}
+- evalScript: ${output.secondUsername = output.username}
+# The second finds the first by username, and asks.
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: friends-link
+- tapOn:
+    id: find-link
+- tapOn:
+    id: find-input
+- inputText: ${output.firstUsername}
+- extendedWaitUntil:
+    visible:
+      id: person-${output.firstUsername}
+    timeout: 15000
+- tapOn:
+    id: person-${output.firstUsername}
+- tapOn:
+    id: person-ask
+- extendedWaitUntil:
+    visible:
+      id: person-sent
+    timeout: 15000
+- tapOn:
+    id: tab-hall
+# The first accepts.
+- evalScript: ${output.email = output.firstEmail}
+- runFlow: subflows/sign_in_as.yaml
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: friends-link
+- extendedWaitUntil:
+    visible:
+      id: accept-${output.secondUsername}
+    timeout: 15000
+- tapOn:
+    id: accept-${output.secondUsername}
+- extendedWaitUntil:
+    notVisible:
+      id: accept-${output.secondUsername}
+    timeout: 15000
+- tapOn:
+    id: person-${output.secondUsername}
+- extendedWaitUntil:
+    visible:
+      id: person-friends
+    timeout: 15000
+# Then reports and blocks.
+- tapOn:
+    id: person-report
+- tapOn:
+    id: report-other
+- extendedWaitUntil:
+    visible:
+      id: person-reported
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: person-block
+- tapOn:
+    id: person-block
+- tapOn: "Yes, block"
+- extendedWaitUntil:
+    visible:
+      id: no-friends
+    timeout: 15000
+- tapOn:
+    id: find-link
+- tapOn:
+    id: find-input
+- inputText: ${output.secondUsername}
+- extendedWaitUntil:
+    visible:
+      id: find-nobody
+    timeout: 15000
+# And unblocks in Settings.
+- pressKey: Enter
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: tab-me
+- tapOn:
+    id: settings-link
+- tapOn:
+    id: blocked-link
+- extendedWaitUntil:
+    visible:
+      id: unblock-${output.secondUsername}
+    timeout: 15000
+- tapOn:
+    id: unblock-${output.secondUsername}
+- extendedWaitUntil:
+    visible:
+      id: blocked-nobody
+    timeout: 15000

@@ -9,7 +9,7 @@ select gen_random_uuid() as u, gen_random_uuid() as v, gen_random_uuid() as k,
 select extensions.dblink_connect(s, conninfo) from c, unnest(array['setup', 'a', 'b']) s;
 select extensions.dblink_exec('setup', format(
   $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) select x, x || '@race.example.test', now(), now(), 'authenticated', 'authenticated' from unnest(array[%L, %L]::uuid[]) x;
-    insert into public.profiles (id, first_name, friend_code) select x, 'Cat', upper(translate(substr(x::text, 1, 8), '01', 'YZ')) from unnest(array[%L, %L]::uuid[]) x$$, u, v, u, v)) from c;
+    insert into public.profiles (id, first_name) select x, 'Cat' from unnest(array[%L, %L]::uuid[]) x$$, u, v, u, v)) from c;
 create function pg_temp.q(p_conn text, p_sql text) returns text language sql as $$
   select r from extensions.dblink(p_conn, p_sql) as t(r text) $$;
 create function pg_temp.finish_query(p_conn text) returns text language plpgsql as $$
@@ -54,8 +54,8 @@ select is(pg_temp.q('setup', format('select count(*)::text from public.account_p
 create temp table three as select gen_random_uuid() as t1, gen_random_uuid() as t2, gen_random_uuid() as w;
 select extensions.dblink_exec('setup', format(
   $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
-    insert into public.profiles (id, first_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
-    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select x, %L, gen_random_uuid(), 'exam', current_date from unnest(array[%L, %L]::uuid[]) x$$, w, w || '@race.example.test', w, w, w, t1, t2)) from three;
+    insert into public.profiles (id, first_name) values (%L, 'Cat');
+    insert into public.trays (id, owner_id, save_key, procedure_category, tray_date) select x, %L, gen_random_uuid(), 'exam', current_date from unnest(array[%L, %L]::uuid[]) x$$, w, w || '@race.example.test', w, w, t1, t2)) from three;
 select pg_temp.q('setup', format('select public.begin_account_deletion(%L)::text', w)) from three;
 -- The upload first: it is recorded but not yet committed.
 select extensions.dblink_exec('a', 'begin');
@@ -75,12 +75,12 @@ select throws_ok(format($$select extensions.dblink_exec('setup', $q$insert into 
 create temp table four as select gen_random_uuid() as w, gen_random_uuid() as entry, gen_random_uuid() as r1, gen_random_uuid() as r2;
 select extensions.dblink_exec('setup', format(
   $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
-    insert into public.profiles (id, first_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.profiles (id, first_name) values (%L, 'Cat');
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, status, saved_at, check_cutoff_at, photo_purged_at, purge_reason)
       values (%L, %L, gen_random_uuid(), 'exam', current_date, 'blocked', now(), now() + interval '24 hours', now(), 'unsafe');
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, retake_of) select x, %L, gen_random_uuid(), 'exam', current_date, %L from unnest(array[%L, %L]::uuid[]) x;
     insert into storage.objects (bucket_id, name) select 'tray-photos', %L || '/' || x || '.jpg' from unnest(array[%L, %L]) x$$,
-  w, w || '@race.example.test', w, w, entry, w, w, entry, r1, r2, w, r1, r2)) from four;
+  w, w || '@race.example.test', w, entry, w, w, entry, r1, r2, w, r1, r2)) from four;
 select extensions.dblink_exec('a', 'begin');
 select is(pg_temp.q('a', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', w, r1)), 'true', 'the first retake of an entry is saved') from four;
 select extensions.dblink_send_query('b', format('select public.finish_tray(%L, %L, ''1.0.0'', ''ios'')::text', w, r2)) from four;
@@ -119,13 +119,13 @@ select extensions.dblink_exec('setup', format($$begin; set local storage.allow_d
 create temp table six as select gen_random_uuid() as w, gen_random_uuid() as e1, gen_random_uuid() as e2, gen_random_uuid() as e3, gen_random_uuid() as r3, gen_random_uuid() as e4, gen_random_uuid() as r4;
 select extensions.dblink_exec('setup', format(
   $$insert into auth.users (id, email, email_confirmed_at, created_at, aud, role) values (%L, %L, now(), now(), 'authenticated', 'authenticated');
-    insert into public.profiles (id, first_name, friend_code) values (%L, 'Cat', upper(translate(substr(%L, 1, 8), '01', 'YZ')));
+    insert into public.profiles (id, first_name) values (%L, 'Cat');
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, status, saved_at, check_cutoff_at, photo_purged_at, purge_reason)
       select x, %L, gen_random_uuid(), 'exam', current_date, 'blocked', now(), now() + interval '24 hours', now(), 'unsafe' from unnest(array[%L, %L, %L, %L]::uuid[]) x;
     insert into public.trays (id, owner_id, save_key, procedure_category, tray_date, retake_of) values
       (%L, %L, gen_random_uuid(), 'exam', current_date, %L), (%L, %L, gen_random_uuid(), 'exam', current_date, %L);
     insert into storage.objects (bucket_id, name) values ('tray-photos', %L)$$,
-  w, w || '@race.example.test', w, w, w, e1, e2, e3, e4, r3, w, e3, r4, w, e4, w || '/' || r4 || '.jpg')) from six;
+  w, w || '@race.example.test', w, w, e1, e2, e3, e4, r3, w, e3, r4, w, e4, w || '/' || r4 || '.jpg')) from six;
 -- The retake starts first
 select extensions.dblink_exec('a', 'begin');
 select is(pg_temp.q('a', format('select public.reserve_tray(%L, gen_random_uuid(), ''exam'', current_date, %L) ->> ''status''', w, e1)), 'reserved', 'a retake is starting') from six;

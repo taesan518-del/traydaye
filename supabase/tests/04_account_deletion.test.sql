@@ -15,11 +15,11 @@ values
   ('00000000-0000-0000-0000-0000000000d4', 'midway@example.test', now(), 'authenticated', 'authenticated', now() - interval '5 minutes'),
   ('00000000-0000-0000-0000-0000000000e5', 'stalled@example.test', now(), 'authenticated', 'authenticated', now() - interval '2 days');
 
-insert into public.profiles (id, first_name, friend_code, deleting_at)
+insert into public.profiles (id, first_name, deleting_at)
 values
-  ('00000000-0000-0000-0000-0000000000a1', 'Lee', 'AAAA2222', null),
-  ('00000000-0000-0000-0000-0000000000b2', 'Bea', 'BBBB3333', null),
-  ('00000000-0000-0000-0000-0000000000e5', 'Eli', 'EEEE5555', now() - interval '2 hours');
+  ('00000000-0000-0000-0000-0000000000a1', 'Lee', null),
+  ('00000000-0000-0000-0000-0000000000b2', 'Bea', null),
+  ('00000000-0000-0000-0000-0000000000e5', 'Eli', now() - interval '2 hours');
 
 insert into public.analytics_delivery (actor_id, event, app_version, platform, delivered_at)
 values
@@ -63,7 +63,7 @@ select is(
   'joined', 'someone who deleted their account can join again');
 reset role;
 select is(
-  (select count(*)::int from public.profiles where friend_code = 'AAAA2222'),
+  (select count(*)::int from public.profiles where id = '00000000-0000-0000-0000-0000000000a1'),
   0, 'with nothing of the old account');
 
 -- Cleanup ----------------------------------------------------------------------------------

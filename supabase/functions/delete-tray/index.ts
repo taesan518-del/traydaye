@@ -1,4 +1,4 @@
-import { admin, callerFrom, json, logFailure, readBody } from '../_shared/http.ts';
+import { admin, callerFrom, guarded, json, logFailure, readBody } from '../_shared/http.ts';
 import { beginDeletion, removePhotos, settle, sweepLater } from '../_shared/photos.ts';
 
 // Deletes one of the caller's trays and its photo (docs/privacy-rules.md, Deletion).
@@ -14,7 +14,7 @@ import { beginDeletion, removePhotos, settle, sweepLater } from '../_shared/phot
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-Deno.serve(async (req) => {
+Deno.serve(guarded('delete_tray', async (req) => {
   const caller = await callerFrom(req);
   if (!caller) return json(401, { error: 'unauthorized' });
   const body = await readBody(req);
@@ -40,4 +40,4 @@ Deno.serve(async (req) => {
   } finally {
     sweepLater();
   }
-});
+}));

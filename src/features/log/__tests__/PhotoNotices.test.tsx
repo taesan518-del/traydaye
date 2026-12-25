@@ -50,6 +50,17 @@ it('looks again a few seconds after a save, when the check has finished', async 
   jest.useRealTimers();
 });
 
+it('keeps a notice when an earlier, slower look finds nothing', async () => {
+  jest.useFakeTimers();
+  let late: (found: unknown[]) => void = () => undefined;
+  fetched.mockReturnValueOnce(new Promise((resolve) => (late = resolve))).mockResolvedValue([unsafe]);
+  await render(<PhotoNotices />);
+  await act(async () => jest.advanceTimersByTime(5_000));
+  await act(async () => late([]));
+  expect(screen.getByText('A photo was deleted')).toBeTruthy();
+  jest.useRealTimers();
+});
+
 it('does not bring a notice back when an earlier request answers after the tap', async () => {
   jest.useFakeTimers();
   let answer: (found: object[]) => void = () => undefined;

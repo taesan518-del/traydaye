@@ -7,8 +7,16 @@ import { supabase } from '@/lib/supabase';
 // Calls to the join and delete-account Edge Functions and to Supabase Auth.
 // Business outcomes come back as a status; network and server failures throw.
 
-/** `recently_sent`: a code went to this address under a minute ago, and still works. */
-export type CodeResult = 'sent' | 'recently_sent' | 'wait' | 'invalid_email';
+/**
+ * `recently_sent`: a code went to this address under a minute ago, and still works.
+ * `address_limit`: the address had several this hour. The latest one still works.
+ * `network_limit`: too many requests from this network this hour.
+ * `wait`: a member was sent a code under a minute ago.
+ * `busy`: Auth has sent all it may for now, to this network or altogether.
+ */
+export type CodeResult = 'sent' | 'recently_sent' | 'address_limit' | 'network_limit' | 'wait' | 'busy' | 'invalid_email';
+
+const SERVER_ANSWERS = ['sent', 'recently_sent', 'address_limit', 'network_limit', 'busy'] as const;
 
 /**
  * Signed out: emails a 6-digit code, for new and returning members alike. A new address becomes an
@@ -23,13 +31,15 @@ export async function requestCode(email: string): Promise<CodeResult> {
     if (httpStatus(error) === 400) return 'invalid_email';
     throw error;
   }
-  if (data?.email === 'sent' || data?.email === 'recently_sent') return data.email;
+  const answer = SERVER_ANSWERS.find((known) => known === data?.email);
+  if (answer) return answer;
   if (data?.email !== 'client') throw new Error('join returned no answer');
 
   // Public sign-up is off: Auth never creates users here. Only join can.
   const { error: codeError } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
   if (!codeError) return 'sent';
-  if (codeError.code === 'over_email_send_rate_limit' || codeError.code === 'over_request_rate_limit') return 'wait';
+  if (codeError.code === 'over_email_send_rate_limit') return 'wait';
+  if (codeError.code === 'over_request_rate_limit') return 'busy';
   throw codeError;
 }
 
@@ -41,10 +51,19 @@ function httpStatus(error: unknown): number | null {
   return typeof status === 'number' ? status : null;
 }
 
+/** Auth stopped checking codes from this network for a few minutes. The code itself may be right. */
+export class TooManyTriesError extends Error {
+  constructor() {
+    super('Too many codes were tried from this network');
+    this.name = 'TooManyTriesError';
+  }
+}
+
 /** Returns false if the code is wrong or expired. */
 export async function verifyCode(email: string, token: string): Promise<boolean> {
   const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
   if (error) {
+    if (error.status === 429) throw new TooManyTriesError();
     if (error.status && error.status >= 400 && error.status < 500) return false;
     throw error;
   }
@@ -77,7 +96,11 @@ export async function joinTrayDaye(names: Names): Promise<JoinResult> {
       platform: Platform.OS,
     },
   });
-  if (error) throw error;
+  if (error) {
+    // The account behind this session is gone, or the session is: signing in again is the way on.
+    if (httpStatus(error) === 401) return 'email_unverified';
+    throw error;
+  }
   if (!data?.status || !JOIN_RESULTS.includes(data.status)) throw new Error('join returned no answer');
   return data.status;
 }

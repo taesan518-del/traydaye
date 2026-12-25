@@ -15,3 +15,8 @@ it('keeps the reservation after a successful send', () => {
   expect(sendOutcome(null, true)).toBe('sent');
   expect(mustRelease('sent')).toBe(false);
 });
+
+it('knows when all the emails allowed for now have gone, and forgets the address', () => {
+  expect(sendOutcome({ code: 'over_email_send_rate_limit', status: 429 }, false)).toBe('busy');
+  expect(mustRelease('busy')).toBe(true);
+});
