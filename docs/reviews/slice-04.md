@@ -2,7 +2,10 @@
 
 Branch `slice/04-friends`, built on 24 Dec 2026 from the finished slice 03 branch. Its pull request goes into the slice 03 branch.
 
-## Questions for San
+## San's answers, 25 Dec 2026
+Friends stays under Me. Accept and Decline stays when somebody has already asked. Asking again after a no, handling reported names in the dashboard, and the limits are all fine for the pilot. An email when a report arrives waits for the email provider (docs/before-launch.md, To fix 2). San also asked for the two changes under "Added on 25 Dec".
+
+## Questions for San (answered above)
 None of these stopped the work. I picked the safest option for each.
 
 1. **Where it is.** Friends and Find members are under Me, and blocked members are in Settings. The welcome offer is on Hall, where new members land. Do you want a Friends tab instead?
@@ -20,6 +23,18 @@ None of these stopped the work. I picked the safest option for each.
 - **Database** (`20261225001000`): four tables, two private ones, and 13 functions. Clients can't read or write the tables at all. The unused friend codes are removed.
 - **Privacy notice:** says what is kept about friends, blocks and reports, and that only a count of reports by reason stays after an account is deleted.
 - **Not built, as you asked:** sharing, feed, hall. Friends can't see each other's logs.
+
+## Added on 25 Dec
+San asked for both (questions 1 and 2 of the report). Migration `20261225001100`.
+- **Limits on code emails.** For each address: still one a minute, and now 6 an hour. For each network: 150 requests an hour, so that a class of 100 can join on one Wi-Fi. A member signing in counts for the network too, so nobody can check a long list of addresses for accounts. A failed email isn't counted. Only hashes are kept, for up to about 75 minutes.
+- **What people see.** After 6 emails they can still enter the last code, which works for an hour. On a busy network they're told to wait an hour or use another network. The privacy notice says that requests are counted.
+- **A wrong message, fixed.** Supabase Auth checks at most 30 codes in 5 minutes for each network. The app called that "That code didn't work". It now says to wait a few minutes.
+- **Reserved usernames.** `admin`, `support`, `traydaye`, `san` and similar ones, also with underscores, extra digits or lookalike digits. They are refused like a taken one, now with "That username isn't available". Existing usernames are never touched. San claims `san` with `private.claim_username`.
+- **Tests:** `27_code_limits` (39), `28_reserved_usernames` (56), `network.test.ts`, more in the sign-in Jest tests, `join.mjs` and `migrations.mjs`. `25_friends` now clears the count of reports first: a report left by a simulator run made it fail.
+
+**Unsure**
+- A member's sign-in emails are sent by Auth's public endpoint, so they are limited by Auth: one a minute for an address and 30 requests in 5 minutes for a network. Our hourly limit of 6 covers addresses that haven't joined.
+- Which header holds the real address on the hosted project can only be checked there (docs/before-launch.md, To test 9).
 
 ## Check results · 24 Dec 2026
 | Check | Result |

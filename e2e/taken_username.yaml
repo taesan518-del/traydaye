@@ -11,7 +11,7 @@ name: A taken username is refused
 - runFlow: subflows/enter_email.yaml
 - runFlow: subflows/fill_profile.yaml
 - extendedWaitUntil:
-    visible: That username is taken. Try another.
+    visible: That username isn’t available. Try another.
     timeout: 10000
 - assertVisible:
     id: profile-screen

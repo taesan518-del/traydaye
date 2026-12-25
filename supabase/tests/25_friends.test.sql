@@ -2,6 +2,8 @@
 begin;
 select plan(158);
 delete from auth.users;
+-- Reports in the local database were just counted by that.
+delete from public.report_reasons;
 \set a '00000000-0000-0000-0000-0000000000a1'
 \set b '00000000-0000-0000-0000-0000000000b2'
 \set c '00000000-0000-0000-0000-0000000000c3'

@@ -7,8 +7,14 @@ import { supabase } from '@/lib/supabase';
 // Calls to the join and delete-account Edge Functions and to Supabase Auth.
 // Business outcomes come back as a status; network and server failures throw.
 
-/** `recently_sent`: a code went to this address under a minute ago, and still works. */
-export type CodeResult = 'sent' | 'recently_sent' | 'wait' | 'invalid_email';
+/**
+ * `recently_sent`: a code went to this address under a minute ago, and still works.
+ * `address_limit`: the address had several this hour. The latest one still works.
+ * `network_limit`: too many requests from this network this hour.
+ */
+export type CodeResult = 'sent' | 'recently_sent' | 'address_limit' | 'network_limit' | 'wait' | 'invalid_email';
+
+const SERVER_ANSWERS = ['sent', 'recently_sent', 'address_limit', 'network_limit'] as const;
 
 /**
  * Signed out: emails a 6-digit code, for new and returning members alike. A new address becomes an
@@ -23,7 +29,8 @@ export async function requestCode(email: string): Promise<CodeResult> {
     if (httpStatus(error) === 400) return 'invalid_email';
     throw error;
   }
-  if (data?.email === 'sent' || data?.email === 'recently_sent') return data.email;
+  const answer = SERVER_ANSWERS.find((known) => known === data?.email);
+  if (answer) return answer;
   if (data?.email !== 'client') throw new Error('join returned no answer');
 
   // Public sign-up is off: Auth never creates users here. Only join can.
@@ -41,10 +48,19 @@ function httpStatus(error: unknown): number | null {
   return typeof status === 'number' ? status : null;
 }
 
+/** Auth stopped checking codes from this network for a few minutes. The code itself may be right. */
+export class TooManyTriesError extends Error {
+  constructor() {
+    super('Too many codes were tried from this network');
+    this.name = 'TooManyTriesError';
+  }
+}
+
 /** Returns false if the code is wrong or expired. */
 export async function verifyCode(email: string, token: string): Promise<boolean> {
   const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
   if (error) {
+    if (error.status === 429) throw new TooManyTriesError();
     if (error.status && error.status >= 400 && error.status < 500) return false;
     throw error;
   }

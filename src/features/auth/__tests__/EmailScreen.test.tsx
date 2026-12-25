@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 import EmailScreen from '../../../../app/(auth)/index';
 import { requestCode } from '../api';
-import { INVALID_EMAIL_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '../messages';
+import { INVALID_EMAIL_MESSAGE, NETWORK_LIMIT_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '../messages';
 
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }), Stack: { Screen: () => null } }));
@@ -23,7 +23,7 @@ it('asks for no invite', async () => {
   expect(screen.queryByText(/invite/i)).toBeNull();
 });
 
-it.each(['sent', 'recently_sent'])('goes on to the code when it was %s', async (result) => {
+it.each(['sent', 'recently_sent', 'address_limit'])('goes on to the code when the answer was %s', async (result) => {
   request.mockResolvedValue(result);
   await submit(' Mina@Example.com ');
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith({ pathname: '/verify', params: { email: 'mina@example.com' } }));
@@ -36,7 +36,7 @@ it('refuses a malformed address without calling the server', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-it.each([['invalid_email', INVALID_EMAIL_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE]])('explains %s and stays', async (result, message) => {
+it.each([['invalid_email', INVALID_EMAIL_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE], ['network_limit', NETWORK_LIMIT_MESSAGE]])('explains %s and stays', async (result, message) => {
   request.mockResolvedValue(result);
   await submit('mina@example.com');
   expect(await screen.findByText(message)).toBeTruthy();

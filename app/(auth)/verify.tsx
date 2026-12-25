@@ -1,11 +1,14 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
-import { requestCode, verifyCode } from '@/features/auth/api';
+import { requestCode, TooManyTriesError, verifyCode } from '@/features/auth/api';
 import {
+  ADDRESS_LIMIT_MESSAGE,
   INVALID_EMAIL_MESSAGE,
+  NETWORK_LIMIT_MESSAGE,
   NETWORK_MESSAGE,
   RECENTLY_SENT_MESSAGE,
+  TOO_MANY_TRIES_MESSAGE,
   WAIT_TO_RESEND_MESSAGE,
   WRONG_CODE_MESSAGE,
 } from '@/features/auth/messages';
@@ -35,8 +38,8 @@ export default function VerifyScreen() {
     try {
       if (!(await verifyCode(address, token))) setError(WRONG_CODE_MESSAGE);
       // On success the session changes and the root layout moves on.
-    } catch {
-      setError(NETWORK_MESSAGE);
+    } catch (failure) {
+      setError(failure instanceof TooManyTriesError ? TOO_MANY_TRIES_MESSAGE : NETWORK_MESSAGE);
     } finally {
       setBusy(false);
     }
@@ -50,6 +53,8 @@ export default function VerifyScreen() {
       if (result === 'sent') setNotice('We sent a new code.');
       else if (result === 'recently_sent') setNotice(RECENTLY_SENT_MESSAGE);
       else if (result === 'wait') setNotice(WAIT_TO_RESEND_MESSAGE);
+      else if (result === 'address_limit') setNotice(ADDRESS_LIMIT_MESSAGE);
+      else if (result === 'network_limit') setNotice(NETWORK_LIMIT_MESSAGE);
       else setError(INVALID_EMAIL_MESSAGE);
     } catch {
       setError(NETWORK_MESSAGE);

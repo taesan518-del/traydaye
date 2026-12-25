@@ -6,7 +6,7 @@ export const GEMINI_SHORT = 'Each photo is sent to Google’s Gemini to check it
 export const PRIVACY_NOTICE: { heading: string; body: string }[] = [
   {
     heading: 'Your account',
-    body: 'We keep your email address, your first and last name and your username. Your email is only used to sign you in, and other members never see it.',
+    body: 'We keep your email address, your first and last name and your username. Your email is only used to sign you in, and other members never see it. To stop misuse, we count requests for sign-in codes by email address and by network, in scrambled form, for about an hour.',
   },
   {
     heading: 'Who can find you',

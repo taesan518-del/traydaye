@@ -2,7 +2,12 @@ import { Stack, useRouter } from 'expo-router';
 import { useState } from 'react';
 
 import { requestCode } from '@/features/auth/api';
-import { INVALID_EMAIL_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '@/features/auth/messages';
+import {
+  INVALID_EMAIL_MESSAGE,
+  NETWORK_LIMIT_MESSAGE,
+  NETWORK_MESSAGE,
+  WAIT_TO_RESEND_MESSAGE,
+} from '@/features/auth/messages';
 import { isValidEmail, normalizeEmail } from '@/features/auth/validation';
 import { Body, Button, ErrorText, Field, Screen, Title } from '@/lib/ui';
 
@@ -26,7 +31,8 @@ export default function EmailScreen() {
       const result = await requestCode(email);
       if (result === 'invalid_email') setError(INVALID_EMAIL_MESSAGE);
       else if (result === 'wait') setError(WAIT_TO_RESEND_MESSAGE);
-      // recently_sent: the code that went out under a minute ago still works.
+      else if (result === 'network_limit') setError(NETWORK_LIMIT_MESSAGE);
+      // recently_sent and address_limit: the last code that went out still works.
       else router.push({ pathname: '/verify', params: { email } });
     } catch {
       setError(NETWORK_MESSAGE);
