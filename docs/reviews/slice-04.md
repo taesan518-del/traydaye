@@ -43,8 +43,9 @@ San asked for both (questions 1 and 2 of the report). Migration `20261225001100`
 | `npm test` | Pass (365 tests) |
 | `supabase test db` | Pass (995 tests) |
 | `node e2e/api/join.mjs`, `node e2e/api/migrations.mjs` | All passed |
-| `node e2e/api/trays.mjs` | All 102 passed, before the fixes for reviews 4 to 6, which don't touch photos |
-| `maestro test e2e/` | 9 of 9 flows passed on the final code. `log_a_tray` and `retake_a_tray` are **still to run**: they need the made-up photo checker, which would get in the way of San's testing on the iPhone. |
+| `node e2e/api/trays.mjs` | All 102 passed, repeated on the final code |
+| `maestro test e2e/` | All 11 flows passed on the final code, in two runs: 9 without photos, then `log_a_tray` and `retake_a_tray` once San had finished on the iPhone |
+| San on the iPhone | "everything looks good" |
 
 On the way: two photos San took during my tests stayed on "Checking photo", because the made-up checker was on and not answering. With the real one back, the next check passed the tray and blocked the photo of a screen. One Maestro run failed to start because of a mistake in my command.
 
