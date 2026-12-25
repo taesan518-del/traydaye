@@ -1,6 +1,6 @@
 -- Usernames that could pass for San or TrayDaye are kept back, and San can claim one.
 begin;
-select plan(56);
+select plan(63);
 delete from auth.users;
 insert into auth.users (id, email, email_confirmed_at, aud, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'one@names.example.test', now(), 'authenticated', 'authenticated'),
@@ -15,10 +15,11 @@ create function pg_temp.join(p_user uuid, p_username text) returns text language
 select is(pg_temp.join(:'a', x), 'username_taken', x || ' is kept back') from unnest(array[
   'admin', 'ADMIN', 'admin_', 'adm1n', 'administrator', 'support', 'supp0rt', 'support_team', 'traydaye', 'tray_daye', 'tr4yd4ye',
   'my_traydaye', 'traydaye_help', 'san', 'San', ' san ', '_san_', 's_a_n', '5an', 's4n', 'san1', 'san_2027', 'official_san',
-  'san_official', 'san_admin', 'team', 'staff', 'help', 'he1p', 'helpdesk', 'moderator', 'security', 'privacy', 'owner', 'system']) x;
+  'san_official', 'san_admin', 'team', 'staff', 'help', 'he1p', 'helpdesk', 'moderator', 'security', 'privacy', 'owner', 'system',
+  '1san', '007san7', 'the_san', 'real_san', 'rea1_5an']) x;
 select is((select count(*)::int from public.profiles) + (select count(*)::int from public.analytics_delivery), 0, 'and none of them created anything');
 select ok(not private.is_reserved_username(x), x || ' is free') from unnest(array[
-  'sandra', 'sandy', 'santiago', 'san_lee', 'susan', 'hassan', 'sam', 'badminton', 'helpful_hana', 'tray_day', 'mina_lee9', 'samson1']) x;
+  'sandra', 'sandy', 'santiago', 'san_lee', 'susan', 'hassan', 'sam', 'badminton', 'helpful_hana', 'tray_day', 'mina_lee9', 'samson1', 'theresa', 'realtor']) x;
 
 insert into public.profiles (id, first_name) values (:'c', 'Ivy');
 select is(pg_temp.join(:'c', 'san'), 'username_taken', 'someone finishing a profile made with an invite cannot take one either');

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { requestCode, TooManyTriesError, verifyCode } from '@/features/auth/api';
 import {
   ADDRESS_LIMIT_MESSAGE,
+  BUSY_MESSAGE,
   INVALID_EMAIL_MESSAGE,
   NETWORK_LIMIT_MESSAGE,
   NETWORK_MESSAGE,
@@ -53,6 +54,7 @@ export default function VerifyScreen() {
       if (result === 'sent') setNotice('We sent a new code.');
       else if (result === 'recently_sent') setNotice(RECENTLY_SENT_MESSAGE);
       else if (result === 'wait') setNotice(WAIT_TO_RESEND_MESSAGE);
+      else if (result === 'busy') setNotice(BUSY_MESSAGE);
       else if (result === 'address_limit') setNotice(ADDRESS_LIMIT_MESSAGE);
       else if (result === 'network_limit') setNotice(NETWORK_LIMIT_MESSAGE);
       else setError(INVALID_EMAIL_MESSAGE);

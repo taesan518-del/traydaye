@@ -527,3 +527,196 @@ However, it discards the operation’s return value. A future change returning a
 **Verification limits** — Read-only review of `ce92d84...HEAD`, excluding `docs/reviews/slice-03.md`. I changed nothing, opened neither private environment file, and started no builds, containers or test suites. Runtime behaviour remains unverified.
 
 Verdict: blockers 0
+
+## Codex review 4 · 25 Dec 2026
+Covers the limits and reserved usernames, and the small fixes made after each slice's last review: `fd46ae6`, `9929538`, `94c5c39` and `0ed3ae7`. It found nothing to fix in those four.
+
+### Replies (Claude Code)
+| # | Decision | Reply |
+|---|---|---|
+| 1 | Blocker, fixed | A member now counts once an hour for a network, however often they ask (`20261225001200`), so retries can't use up the class's hour. When Auth refuses a network, the app says to wait a few minutes, not one. The test has 100 returning members trying five times each. It fails on the old version. |
+| 2 | Not a blocker, San can decide | A burst of 100 codes takes about 12 minutes to get through Auth's limit, with a clear message. Raising it would also give someone guessing codes more tries, so I left it. Written down in docs/before-launch.md. |
+| 3 | Not a blocker, before launch | Rare, and it costs one of six emails for an hour. docs/before-launch.md, To fix 3. |
+| 4 | Fixed | After a refusal, the email screen offers "I already have a code". |
+| 5 | Fixed | `1san`, `the_san` and `real_san` are kept back too. |
+| 6 | Before launch | The local gateway isn't Cloudflare, so this can only be tested on the hosted project. docs/before-launch.md, To test 9. |
+
+### Full reply, word for word
+### Slice 04 — Review 4
+
+**One blocker and five non-blocking findings.** The blocker concerns returning members signing in together on shared Wi-Fi. The new database limit allows 150 requests, but Auth can refuse emails well before that.
+
+This was a read-only review of the requested changes at HEAD. I did not run builds, containers or tests, change files, or open either private environment file. Reproduction status below distinguishes static analysis from runtime confirmation.
+
+#### Blockers
+
+##### 1. Returning members can exhaust the network allowance before everyone receives a code
+
+**Files** — `supabase/migrations/20261225001100_code_limits_and_reserved_usernames.sql:95–101`, `src/features/auth/api.ts:37–40`, `app/(auth)/index.tsx:31–36`, `src/features/auth/messages.ts:8`
+
+Consider 100 returning members signing in together on one Wi-Fi network.
+
+- All 100 requests count against the database allowance.
+- Supabase Auth's OTP endpoint defaults to 30 requests per five minutes per IP, with a burst capacity of 30. Roughly 70 people could receive no email in the initial burst.
+- The app tells those people to wait one minute.
+- If they follow that instruction, only 50 more requests fit within the database allowance. Auth will have replenished only a fraction of its own capacity.
+- The remaining members can be refused for the rest of the database hour, even after Auth has capacity again.
+
+The member path never releases its network count when Auth refuses the email. A single person repeatedly requesting a member's code can also consume the shared allowance.
+
+The new class test at `supabase/tests/27_code_limits.test.sql:71–75` checks database responses only. It cannot establish that everyone receives an email.
+
+[Supabase's published Auth rate limits](https://supabase.com/docs/guides/auth/rate-limits) confirm the separate OTP and verification limits and their replenishment behaviour.
+
+**Likelihood** — High during a synchronised returning-member sign-in, low during ordinary staggered use. Also plausible behind shared carrier NAT.
+
+**Confidence** — High in the code path and failure scenario, conditional on hosted Auth settings.
+
+**Reproduced** — No. Traced statically against the documented defaults.
+
+**Suggested change** — Distinguish Auth's network refusal from the individual email cooldown. Give returning members a way to enter an existing code without requesting another. Reconcile the shared network budget with Auth's actual sending capacity while retaining protection against account enumeration. Add a test covering 100 member requests, Auth refusals and retries.
+
+I consider this a blocker because signing in is a main feature and following the app's own instructions can leave legitimate members unable to use it for most of an hour.
+
+#### Not blockers
+
+##### 2. A class of new members can still encounter significant verification delays
+
+**Files** — `src/features/auth/api.ts:60–65`, `app/(auth)/verify.tsx:37–43`, `docs/before-launch.md:18`, `supabase/tests/27_code_limits.test.sql:71–72`
+
+Even if all 100 new members receive their invitation emails, they still submit their codes to Auth's separately limited verification endpoint.
+
+With the [documented default verification limit](https://supabase.com/docs/guides/auth/rate-limits), a simultaneous burst can leave approximately 70 waiting. At the default replenishment rate, admitting the remaining 70 takes roughly another 12 minutes under ideal conditions.
+
+The new verification message correctly distinguishes this from an invalid code. Members can retry without requesting another email.
+
+**Likelihood** — High for 100 simultaneous new sign-ups sharing one public IPv4 address.
+
+**Confidence** — High under default settings.
+
+**Reproduced** — No.
+
+**Suggested change** — Add verification capacity to the hosted launch checklist alongside email capacity. Test the complete class flow through verification. Consider a timed retry indication to avoid everyone trying again simultaneously.
+
+This is a delay with a working recovery path, so I have classified it separately from finding 1.
+
+##### 3. A late failed invitation can remain counted
+
+**Files** — `supabase/migrations/20261225001100_code_limits_and_reserved_usernames.sql:104–107,126–132,214–215`, `supabase/functions/join/index.ts:49–54`
+
+An invitation starts, takes longer than a minute and eventually fails definitively. Meanwhile, a retry has replaced its `code_sends` row with a new send ID, or cleanup has removed the original row.
+
+When the original failure is released, the database cannot find its ID. Both the original address count and network count remain charged.
+
+The existing release logic correctly protects a later hour from an earlier release, but it loses the information needed to release an older overlapping attempt.
+
+**Likelihood** — Low among 100 people. More plausible during an email-provider incident.
+
+**Confidence** — High in the database behaviour, medium in the frequency of sufficiently late definitive failures.
+
+**Reproduced** — No.
+
+**Suggested change** — Keep outstanding send reservations separately by send ID, with their original address, network and window identity. Preserve the existing one-minute gate independently. Add a test releasing an earlier failed send after a replacement reservation.
+
+##### 4. The app can prevent entry of a valid code already received
+
+**Files** — `app/(auth)/index.tsx:31–36`, `src/features/auth/api.ts:37–40`, `app/(auth)/verify.tsx:48–58`
+
+A returning member requests a code, switches to their email app and finds that the operating system has closed TrayDaye. They reopen it and enter their address again.
+
+Auth refuses another email within the cooldown. The app stays on the email screen, even though the member has a valid code. A network refusal can produce a substantially longer wait.
+
+The new-address path already handles a recent send by proceeding to verification.
+
+**Likelihood** — Low to moderate among 100 people, particularly on phones that frequently discard background apps.
+
+**Confidence** — High.
+
+**Reproduced** — No.
+
+**Suggested change** — Offer an explicit **I already have a code** action, including when sending is rate-limited. Keep verification subject to Auth's existing limits.
+
+##### 5. Several obvious reserved-name variants remain available
+
+**Files** — `supabase/migrations/20261225001100_code_limits_and_reserved_usernames.sql:233–243`, `supabase/tests/28_reserved_usernames.test.sql:16–23`
+
+The normalisation catches many useful variants, including `s_a_n`, `5an`, `san1` and `tr4yd4ye`.
+
+However, the current expressions leave examples such as these available.
+
+| Username | Why it passes |
+|---|---|
+| `1san` | Only trailing digits are removed |
+| `real_san` | `real` is recognised as a prefix for admin/support, but not San |
+| `the_san` | The same prefix limitation |
+| `trayday3` | `3` is translated to `e`, but the resulting spelling is `trayd aye` only if the original spelling contains the full intended stem |
+
+The last example warrants particular care when extending the tests. In fact, `trayday3` normalises to `traydaye` and **is already refused**. The first three are the actual gaps.
+
+**Likelihood** — Low in ordinary use. More plausible if someone deliberately chooses an official-looking name.
+
+**Confidence** — High for the first three examples.
+
+**Reproduced** — No. Evaluated against the SQL expressions.
+
+**Suggested change** — Add leading-digit handling and a small explicit list of official-looking San variants. Retain positive tests for ordinary names such as `sandra`, `santiago`, `san_lee` and `hassan`.
+
+The welcome offer uses the configured account identity, so claiming a similar username does not itself grant San's privileges.
+
+##### 6. The network test leaves the highest-priority header untested
+
+**Files** — `supabase/functions/_shared/network.ts:9–16`, `e2e/api/join.mjs:165–168`, `docs/before-launch.md:22`
+
+The network helper trusts `cf-connecting-ip` before either of the other headers. The integration test checks forged values for the two lower-priority headers only.
+
+If the hosted gateway passes through a client-supplied value for the preferred header, the network limit will not reliably identify callers. Conversely, if the gateway supplies a common proxy address, unrelated members may share one allowance.
+
+The launch checklist already recognises this uncertainty.
+
+**Likelihood** — Unknown until the hosted gateway is checked. Ordinary IPv6 compression and changing device addresses within a `/64` are handled correctly by the reviewed helper.
+
+**Confidence** — High in the coverage gap. No confirmed hosted defect.
+
+**Reproduced** — No.
+
+**Suggested change** — Keep launch check 9 and record its result before admitting members. Cover the highest-priority header in the integration test wherever the gateway supports a meaningful check. Use only an address source verified to be controlled by the deployed gateway.
+
+#### What I checked
+
+##### A. Changes of 25 December
+
+| Area | Assessment |
+|---|---|
+| Address limits | Six reservations per fixed hour, case normalisation, one-minute cooldown and address separation look consistent. |
+| Network limits | The SQL admits 100 new reservations. Returning-member retries expose finding 1. Shared IPv4 and carrier NAT inherently share an allowance. |
+| Failed sends | Ordinary release, duplicate release and protection against decrementing a later window look correct. Late replacement remains a gap. |
+| Hour boundaries | The implementation uses an hour beginning with the first request, as the data model specifies. It is not a rolling 60-minute allowance. |
+| Deleting and rejoining | Account deletion removes the address reservation and address count, preserving the shared network count. |
+| Reserved usernames | Existing usernames remain unchanged. I found no ordinary member route to execute `private.claim_username`. |
+| Existing members and trays | No destructive migration of member or tray data found. The migration test includes an existing member with a newly reserved username. |
+| Tests 27 and 28 | Useful database and privilege coverage. The class test does not exercise delivery or verification through Auth. |
+
+I compared the five replaced functions with their latest earlier definitions.
+
+| Function | Result |
+|---|---|
+| `join_traydaye` | Preserves the friends-slice version, including existing first names, duplicate handling and analytics delivery. Adds the reserved-name check. |
+| `begin_account_deletion` | Preserves the photo-send guard, deletion state, pending analytics removal and session deletion. Adds address-count removal. |
+| `cleanup_accounts` | Preserves the unfinished-account cutoff, deletion conditions and Storage object safeguard. Adds expired-count cleanup. |
+| `release_signup_send` | Preserves account locking and adds count release, subject to finding 3. |
+| `prepare_signup` | Intentionally replaces the signature and adds the limits. The new signature explicitly revokes client execution and grants service-role execution. |
+
+I found no missing grant or revoke that gives ordinary members access to the reviewed privileged operations.
+
+##### B. Previously unreviewed fixes
+
+| Commit | Checks at HEAD | Result |
+|---|---|---|
+| `fd46ae6` — slice 02b | Photo expiry during a pending save, unconfirmed saves, terminal retakes, saved-time labels and changed tests | No additional blocker found. The preview clears during a pending save and terminal retakes stop offering another capture. |
+| `9929538` — slice 03 | Existing first-name preservation, expired onboarding sessions, privacy copy, service-only permissions and Maestro changes | No additional blocker found. The removed keyboard actions do not remove assertions. The onboarding tests now explicitly check sign-out and first-name preservation. |
+| `94c5c39` — slice 03 | Auth outage versus token refusal, including rate limits and server errors | No additional blocker found. Transient Auth failures propagate as retryable failures instead of automatically becoming a rejected session. |
+| `0ed3ae7` — slice 04 | Late block responses, focus and reload handling, out-of-order photo notices, guarded photo functions and database tests | No additional blocker found. The wrappers preserve caller verification and existing photo operations. The changed unblock test retains the database-state assertion and adds a response assertion. |
+
+Across B, I found no newly introduced path that exposes another person's photo, retains a photo reported as deleted, or removes a substantive test assertion.
+
+Verdict: blockers 1

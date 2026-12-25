@@ -4,6 +4,7 @@ import VerifyScreen from '../../../../app/(auth)/verify';
 import { requestCode, TooManyTriesError, verifyCode } from '../api';
 import {
   ADDRESS_LIMIT_MESSAGE,
+  BUSY_MESSAGE,
   NETWORK_LIMIT_MESSAGE,
   NETWORK_MESSAGE,
   RECENTLY_SENT_MESSAGE,
@@ -38,7 +39,7 @@ it('does not call a code wrong when the network has tried too many', async () =>
   expect(screen.queryByText(WRONG_CODE_MESSAGE)).toBeNull();
 });
 
-it.each([['sent', 'We sent a new code.'], ['recently_sent', RECENTLY_SENT_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE], ['address_limit', ADDRESS_LIMIT_MESSAGE], ['network_limit', NETWORK_LIMIT_MESSAGE]])(
+it.each([['sent', 'We sent a new code.'], ['recently_sent', RECENTLY_SENT_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE], ['busy', BUSY_MESSAGE], ['address_limit', ADDRESS_LIMIT_MESSAGE], ['network_limit', NETWORK_LIMIT_MESSAGE]])(
   'sends a new code the same way as the first: %s',
   async (result, message) => {
     request.mockResolvedValue(result);

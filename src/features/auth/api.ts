@@ -11,8 +11,10 @@ import { supabase } from '@/lib/supabase';
  * `recently_sent`: a code went to this address under a minute ago, and still works.
  * `address_limit`: the address had several this hour. The latest one still works.
  * `network_limit`: too many requests from this network this hour.
+ * `wait`: a member was sent a code under a minute ago.
+ * `busy`: Auth, which sends members' codes, is refusing this network for a few minutes.
  */
-export type CodeResult = 'sent' | 'recently_sent' | 'address_limit' | 'network_limit' | 'wait' | 'invalid_email';
+export type CodeResult = 'sent' | 'recently_sent' | 'address_limit' | 'network_limit' | 'wait' | 'busy' | 'invalid_email';
 
 const SERVER_ANSWERS = ['sent', 'recently_sent', 'address_limit', 'network_limit'] as const;
 
@@ -36,7 +38,8 @@ export async function requestCode(email: string): Promise<CodeResult> {
   // Public sign-up is off: Auth never creates users here. Only join can.
   const { error: codeError } = await supabase.auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
   if (!codeError) return 'sent';
-  if (codeError.code === 'over_email_send_rate_limit' || codeError.code === 'over_request_rate_limit') return 'wait';
+  if (codeError.code === 'over_email_send_rate_limit') return 'wait';
+  if (codeError.code === 'over_request_rate_limit') return 'busy';
   throw codeError;
 }
 

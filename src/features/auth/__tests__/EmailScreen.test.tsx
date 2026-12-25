@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 
 import EmailScreen from '../../../../app/(auth)/index';
 import { requestCode } from '../api';
-import { INVALID_EMAIL_MESSAGE, NETWORK_LIMIT_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '../messages';
+import { BUSY_MESSAGE, INVALID_EMAIL_MESSAGE, NETWORK_LIMIT_MESSAGE, NETWORK_MESSAGE, WAIT_TO_RESEND_MESSAGE } from '../messages';
 
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }), Stack: { Screen: () => null } }));
@@ -36,11 +36,26 @@ it('refuses a malformed address without calling the server', async () => {
   expect(request).not.toHaveBeenCalled();
 });
 
-it.each([['invalid_email', INVALID_EMAIL_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE], ['network_limit', NETWORK_LIMIT_MESSAGE]])('explains %s and stays', async (result, message) => {
+it.each([['invalid_email', INVALID_EMAIL_MESSAGE], ['wait', WAIT_TO_RESEND_MESSAGE], ['network_limit', NETWORK_LIMIT_MESSAGE], ['busy', BUSY_MESSAGE]])('explains %s and stays', async (result, message) => {
   request.mockResolvedValue(result);
   await submit('mina@example.com');
   expect(await screen.findByText(message)).toBeTruthy();
   expect(mockPush).not.toHaveBeenCalled();
+});
+
+it.each(['wait', 'busy', 'network_limit'])('lets someone refused with %s enter a code they already have', async (result) => {
+  request.mockResolvedValue(result);
+  await submit(' Mina@Example.com ');
+  await fireEvent.press(await screen.findByTestId('have-code'));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/verify', params: { email: 'mina@example.com' } });
+});
+
+it('offers that for the refused address only', async () => {
+  request.mockResolvedValue('wait');
+  await submit('mina@example.com');
+  await screen.findByTestId('have-code');
+  await fireEvent.changeText(screen.getByTestId('email-input'), 'other@example.com');
+  expect(screen.queryByTestId('have-code')).toBeNull();
 });
 
 it('says so when the server cannot be reached', async () => {

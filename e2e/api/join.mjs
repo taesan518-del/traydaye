@@ -164,7 +164,10 @@ async function limits() {
   check('and then it signs in like any member', (await startFrom(email)) === 'client');
   sql("update private.code_limits set used = 150 where kind = 'network'");
   check('a network over its limit gets no code for a new address', (await startFrom(address('late'))) === 'network_limit' && users(address('late')) === '0');
-  check('nor learns whether an address has an account', (await startFrom(email)) === 'network_limit');
+  sql(`insert into auth.users (instance_id, id, email, email_confirmed_at, aud, role, confirmation_token, recovery_token, email_change_token_new, email_change, created_at, updated_at)
+    values ('00000000-0000-0000-0000-000000000000', gen_random_uuid(), '${address('member')}', now(), 'authenticated', 'authenticated', '', '', '', '', now(), now())`);
+  check('nor learns whether an address has an account', (await startFrom(address('member'))) === 'network_limit');
+  check('but a member it was already answered about can try again', (await startFrom(email)) === 'client');
   check('and cannot get round it by forging where it is', (await startFrom(address('late'), { 'X-Forwarded-For': '203.0.113.9', 'X-Real-IP': '203.0.113.9' })) === 'network_limit');
   sql("delete from private.code_limits where kind = 'network'");
 }
@@ -216,7 +219,7 @@ try {
   check('an account being deleted cannot be signed in to with its old session', (await call('/auth/v1/user', cy.token, undefined, 'GET')).status >= 400);
   check('and the app can finish it', (await remove(cy.token)).data.status === 'deleted' && users(cy.email) === '0');
 } finally {
-  sql(`delete from private.code_limits where subject in (select encode(private.email_hash(email), 'hex') from auth.users where email like '%-${run}@join.example.test')`);
+  sql(`delete from private.code_limits where split_part(subject, ':', 1) in (select encode(private.email_hash(email), 'hex') from auth.users where email like '%-${run}@join.example.test')`);
   sql(`delete from private.code_sends where email_hash in (select private.email_hash(email) from auth.users where email like '%-${run}@join.example.test')`);
   sql(`delete from auth.users where email like '%-${run}@join.example.test'`);
 }

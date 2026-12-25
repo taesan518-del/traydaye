@@ -321,12 +321,12 @@ Counts requests for a code, for each address and each network, in the hour that 
 
 | column | type | notes |
 |---|---|---|
-| kind | text | `address` or `network`; composite PK with subject |
-| subject | text | SHA-256 hash of the address, or keyed hash of the network |
+| kind | text | `address`, `network` or `member`; composite PK with subject |
+| subject | text | SHA-256 hash of the address, or keyed hash of the network. For `member`, both: this member's address is already counted for this network. |
 | window_start | timestamptz | when the hour began |
 | used | integer | |
 
-- **Limits:** 6 emails for one address, 150 requests for one network (one IPv4 address, or one IPv6 /64). A send that failed isn't counted.
+- **Limits:** 6 emails for one address, 150 requests for one network (one IPv4 address, or one IPv6 /64). A send that failed isn't counted. A member counts for a network once an hour, however often they ask.
 - **Kept:** the cleanup job deletes a count once its hour is over, so for up to about 75 minutes. Deleting an account deletes its address's count at once.
 
 #### deleted_saves
@@ -397,7 +397,7 @@ Built in slice 03 (`20261225000100`). There are no invites.
 - **Joining** (`join_traydaye`) follows the locking rule above. In one transaction it checks that the account is live, verified and not already a member, then creates the profile with the name and username, and the `sign_up` event. The starter items and founding sunglasses come with the avatar slice.
 - **`first_name` and `last_name`:** 1 to 30 characters each. Letters, spaces, hyphens and apostrophes only, starting with a letter. Curly apostrophes become straight, and extra spaces go.
 - **`username`:** 3 to 20 characters. Lowercase letters, digits and underscores only; capitals are turned into lowercase. The unique constraint decides if two people choose the same one at once. A taken username is refused with "That username isn’t available", and nothing about who has it. It becomes free again when its account is deleted.
-- **Reserved usernames** (`20261225001100`): names that could pass for San or TrayDaye, such as `admin`, `support`, `traydaye` and `san`, with underscores, extra digits or lookalike digits (`s_a_n`, `san1`, `adm1n`). They are refused like a taken one. Names that only contain one, such as `sandra`, are free. San joins with any free username, then runs `select private.claim_username('their_username', 'san');` in the SQL editor.
+- **Reserved usernames** (`20261225001100`): names that could pass for San or TrayDaye, such as `admin`, `support`, `traydaye` and `san`, with underscores, extra digits or lookalike digits (`s_a_n`, `san1`, `the_san`, `adm1n`). They are refused like a taken one. Names that only contain one, such as `sandra`, are free. San joins with any free username, then runs `select private.claim_username('their_username', 'san');` in the SQL editor.
 - **Half-finished sign-ups** carry on at the names screen, on the same phone or after signing in again.
 - **Limits:** one code email a minute per address (`code_sends`, and Auth's own limit for members), 6 emails an hour for an address that hasn't joined, 150 requests an hour for a network (`code_limits`), and removal of unfinished accounts after an hour. Deleting an account also forgets its last code email, so the same address can join again at once.
 - **Accounts made with invites** existed only in local databases. The migration deletes nobody: such a member keeps their first name and is asked for a last name and username next time, with no second `sign_up` event. The local ones were then cleared by hand.

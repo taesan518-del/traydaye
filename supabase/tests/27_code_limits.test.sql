@@ -1,6 +1,6 @@
 -- Code emails: 6 an hour for one address, and 150 requests an hour for one network.
 begin;
-select plan(39);
+select plan(46);
 delete from auth.users;
 delete from private.code_sends;
 delete from private.code_limits;
@@ -70,12 +70,16 @@ delete from private.code_sends;
 delete from private.code_limits;
 select is((select count(*)::int from generate_series(1, 100) n where pg_temp.start('student' || n || '@limits.example.test') = 'invite'), 100,
   'a class of 100 can all join from one network at once');
-select is((select count(*)::int from generate_series(1, 49) n where pg_temp.start('member@limits.example.test') = 'client'), 49,
-  'with room for members signing in');
+insert into auth.users (id, email, email_confirmed_at, aud, role)
+select gen_random_uuid(), 'old' || n || '@limits.example.test', now(), 'authenticated', 'authenticated' from generate_series(1, 48) n;
+select is((select count(*)::int from generate_series(1, 48) n where pg_temp.start('old' || n || '@limits.example.test') = 'client')
+  + (pg_temp.start('member@limits.example.test') = 'client')::int, 49, 'with room for 49 members signing in');
 select is(pg_temp.used('network'), 149, 'which counts too, so accounts cannot be looked up in bulk');
 select is(pg_temp.start('last@limits.example.test'), 'invite', 'request 150 is answered');
 select is(pg_temp.start('more@limits.example.test'), 'network_limit', 'request 151 is not');
-select is(pg_temp.start('member@limits.example.test'), 'network_limit', 'and the answer is the same for a member');
+insert into auth.users (id, email, email_confirmed_at, aud, role) values (gen_random_uuid(), 'late@limits.example.test', now(), 'authenticated', 'authenticated');
+select is(pg_temp.start('late@limits.example.test'), 'network_limit', 'and the answer is the same for a member');
+select is(pg_temp.start('member@limits.example.test'), 'client', 'a member the network has asked about already can still try again');
 select is(pg_temp.start('last@limits.example.test'), 'none', 'someone just sent a code still goes on to enter it');
 select is(pg_temp.start('more@limits.example.test', 'home'), 'invite', 'another network is not held up');
 select is(pg_temp.start('unknown@limits.example.test', null), 'invite', 'a request from an unknown network is answered');
@@ -84,11 +88,26 @@ select is((select used from private.code_limits where kind = 'network' and subje
 update private.code_limits set window_start = window_start - interval '1 hour';
 select is(pg_temp.start('more2@limits.example.test'), 'invite', 'after an hour the network can ask again');
 
+-- A class of returning members, some of whom Auth refuses and who keep trying -------------------------
+delete from private.code_sends;
+delete from private.code_limits;
+insert into auth.users (id, email, email_confirmed_at, aud, role)
+select gen_random_uuid(), 'back' || n || '@limits.example.test', now(), 'authenticated', 'authenticated' from generate_series(1, 100) n;
+select is((select count(*)::int from generate_series(1, 5) try, generate_series(1, 100) n where pg_temp.start('back' || n || '@limits.example.test') = 'client'), 500,
+  'a class of 100 members can each try five times');
+select is(pg_temp.used('network'), 100, 'and each counts once');
+select is(pg_temp.start('back1@limits.example.test', 'home'), 'client', 'on another network they are answered');
+select is((select used from private.code_limits where kind = 'network' and subject = 'home'), 1, 'and counted there');
+update private.code_limits set window_start = window_start - interval '1 hour';
+select is(pg_temp.start('back1@limits.example.test'), 'client', 'an hour later they are answered');
+select is((select used from private.code_limits where kind = 'network' and subject = 'class'), 1, 'and counted again');
+
 -- Forgetting --------------------------------------------------------------------------------------
 delete from private.code_sends;
 delete from private.code_limits;
 insert into private.code_limits (kind, subject, window_start, used)
-  values ('address', encode(private.email_hash('member@limits.example.test'), 'hex'), now(), 6), ('address', 'someone else', now(), 1);
+  values ('address', encode(private.email_hash('member@limits.example.test'), 'hex'), now(), 6),
+    ('member', encode(private.email_hash('member@limits.example.test'), 'hex') || ':class', now(), 1), ('address', 'someone else', now(), 1);
 select public.begin_account_deletion('00000000-0000-0000-0000-0000000000a1');
 select results_eq('select subject from private.code_limits', $$values ('someone else')$$, 'deleting an account forgets its address''s count, and no other');
 delete from private.code_limits;
@@ -102,7 +121,7 @@ select is((select count(*)::int from private.code_limits), 0, 'and then removes 
 -- The counts are kept in a table with these columns and no others.
 select is((select string_agg(attname, ' ' order by attnum) from pg_attribute where attrelid = 'private.code_limits'::regclass and attnum > 0 and not attisdropped),
   'kind subject window_start used', 'nothing else is kept');
-select throws_ok($$insert into private.code_limits values ('member', 'x', now(), 1)$$, '23514', null, 'only addresses and networks are counted');
+select throws_ok($$insert into private.code_limits values ('name', 'x', now(), 1)$$, '23514', null, 'nothing but addresses and networks is counted');
 select throws_ok($$select public.prepare_signup(null, 'class')$$, 'P0001', null, 'an address is still required');
 select * from finish();
 rollback;

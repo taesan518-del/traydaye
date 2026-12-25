@@ -49,10 +49,10 @@ describe('requestCode', () => {
     expect(mockSignInWithOtp).not.toHaveBeenCalled();
   });
 
-  it.each(['over_email_send_rate_limit', 'over_request_rate_limit'])('asks a returning member to wait on %s', async (code) => {
+  it.each([['over_email_send_rate_limit', 'wait'], ['over_request_rate_limit', 'busy']])('tells a returning member who gets %s to %s', async (code, answer) => {
     mockInvoke.mockResolvedValueOnce({ data: { status: 'started', email: 'client' }, error: null });
     mockSignInWithOtp.mockResolvedValueOnce({ data: {}, error: { code, status: 429 } });
-    await expect(requestCode('member@example.test')).resolves.toBe('wait');
+    await expect(requestCode('member@example.test')).resolves.toBe(answer);
   });
 
   it('tells an address the server refuses from a server that failed', async () => {
