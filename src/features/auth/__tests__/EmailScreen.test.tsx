@@ -58,14 +58,14 @@ it('offers that for the refused address only', async () => {
   expect(screen.queryByTestId('have-code')).toBeNull();
 });
 
-it('does not offer it for an address changed while the answer was on its way', async () => {
+it('keeps the address as it is while the answer is on its way', async () => {
   let answer: (result: string) => void = () => {};
   request.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
   await submit('mina@example.com');
-  await fireEvent.changeText(screen.getByTestId('email-input'), 'other@example.com');
-  await act(async () => answer('wait'));
-  expect(await screen.findByText(WAIT_TO_RESEND_MESSAGE)).toBeTruthy();
-  expect(screen.queryByTestId('have-code')).toBeNull();
+  expect(screen.getByTestId('email-input').props.editable).toBe(false);
+  await act(async () => answer('sent'));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/verify', params: { email: 'mina@example.com' } });
+  expect(screen.getByTestId('email-input').props.editable).toBe(true);
 });
 
 it('says so when the server cannot be reached', async () => {

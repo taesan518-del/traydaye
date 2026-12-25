@@ -11,7 +11,7 @@ export const ADDRESS_LIMIT_MESSAGE =
 export const NETWORK_LIMIT_MESSAGE =
   'Too many codes have been requested on this Wi-Fi or mobile network. Try again in an hour, or use another network.';
 export const BUSY_MESSAGE =
-  'Many people on this network are asking for a code. Wait a few minutes, then try again.';
+  'Many people are asking for a code right now. Wait a few minutes, then try again.';
 export const TOO_MANY_TRIES_MESSAGE =
   'Too many codes have been entered on this network. Wait a few minutes, then enter yours again.';
 export const INVALID_NAME_MESSAGE =

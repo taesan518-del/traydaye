@@ -5,7 +5,7 @@ import { mustRelease, sendOutcome } from '../_shared/send.ts';
 //
 // Actions:
 //   start    (signed out)  { email } -> { status: started, email: sent | recently_sent | client
-//                                                              | address_limit | network_limit }
+//                                                              | address_limit | network_limit | busy }
 //            A new address becomes an unconfirmed, invited Auth user, and Auth's invite email carries
 //            the 6-digit code. Entering that code is what confirms the address. The email is
 //            reserved in the database before Auth is contacted, so overlapping starts send one a
@@ -55,6 +55,11 @@ Deno.serve(async (req) => {
         }
         // Verified between prepare_signup and here.
         if (outcome === 'already_verified') return json(200, { status: 'started', email: 'client' });
+        if (outcome === 'busy') {
+          // Worth knowing about: the hosted hourly limit is too low (docs/before-launch.md).
+          logFailure('invite_user', inviteError);
+          return json(200, { status: 'started', email: 'busy' });
+        }
         if (outcome !== 'sent') {
           logFailure('invite_user', inviteError);
           return json(500, { error: 'server_error' });

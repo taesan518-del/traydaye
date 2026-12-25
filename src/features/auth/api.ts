@@ -12,11 +12,11 @@ import { supabase } from '@/lib/supabase';
  * `address_limit`: the address had several this hour. The latest one still works.
  * `network_limit`: too many requests from this network this hour.
  * `wait`: a member was sent a code under a minute ago.
- * `busy`: Auth, which sends members' codes, is refusing this network for a few minutes.
+ * `busy`: Auth has sent all it may for now, to this network or altogether.
  */
 export type CodeResult = 'sent' | 'recently_sent' | 'address_limit' | 'network_limit' | 'wait' | 'busy' | 'invalid_email';
 
-const SERVER_ANSWERS = ['sent', 'recently_sent', 'address_limit', 'network_limit'] as const;
+const SERVER_ANSWERS = ['sent', 'recently_sent', 'address_limit', 'network_limit', 'busy'] as const;
 
 /**
  * Signed out: emails a 6-digit code, for new and returning members alike. A new address becomes an

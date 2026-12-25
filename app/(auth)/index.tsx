@@ -64,6 +64,8 @@ export default function EmailScreen() {
         testID="email-input"
         value={input}
         onChangeText={setInput}
+        // So that the answer is always about the address in the box.
+        editable={!busy}
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}

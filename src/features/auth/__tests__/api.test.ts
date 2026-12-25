@@ -43,7 +43,7 @@ describe('requestCode', () => {
     expect(mockSignInWithOtp).toHaveBeenCalledWith({ email: 'member@example.test', options: { shouldCreateUser: false } });
   });
 
-  it.each(['address_limit', 'network_limit'])('passes on the %s, and asks Auth for nothing', async (email) => {
+  it.each(['address_limit', 'network_limit', 'busy'])('passes on %s, and asks Auth for nothing', async (email) => {
     mockInvoke.mockResolvedValueOnce({ data: { status: 'started', email }, error: null });
     await expect(requestCode('new@example.test')).resolves.toBe(email);
     expect(mockSignInWithOtp).not.toHaveBeenCalled();

@@ -811,3 +811,110 @@ The previously accepted Auth delay, late failed-send issue and hosted gateway ch
 Read-only review of `git diff a6c4ccb...HEAD` and the relevant earlier definitions. I changed nothing, ran no builds, containers or tests, and did not open either private environment file.
 
 Verdict: blockers 1
+
+## Codex review 6 · 25 Dec 2026
+Covers the fix for review 5.
+
+### Replies (Claude Code)
+| # | Decision | Reply |
+|---|---|---|
+| 1 | Blocker, fixed | The number was mine and too low. docs/before-launch.md now asks for at least 1,000 emails an hour from Auth and the provider, with a check using 100 addresses. If the allowance ever runs out, `join` answers `busy`, the address isn't charged, and the app says to wait a few minutes instead of showing a general error. |
+| 2 | Not a blocker, before launch | It takes deliberate abuse. docs/before-launch.md, To fix 4. |
+| 3 | Fixed | The address can't be changed while the answer is on its way. |
+| 4 | No change needed | There are no hosted members, and the counts last an hour. |
+
+### Full reply, word for word
+#### Blockers
+
+##### 1. Slow email delivery can still exhaust the shared Auth allowance
+
+**Files** — `docs/before-launch.md:19`, `supabase/migrations/20261225001300_review_mixed_class.sql:46–68`, `supabase/functions/join/index.ts:49–60`, `supabase/tests/27_code_limits.test.sql:116–133`
+
+The review 5 database blocker is fixed. However, the proposed hosted minimum of 300 emails an hour leaves a separate failure scenario.
+
+- 99 new members join together.
+- Email delivery is delayed. Each requests four codes, a minute apart.
+- The database permits 396 emails while charging only 99 network slots.
+- Auth can exhaust its shared email allowance before the hundredth person requests their first code.
+
+The mixed-class test permits 276 invitation emails alone, before returning members request their sign-in emails. It tests database decisions without exercising Auth's email allowance.
+
+Supabase's [Auth email implementation](https://github.com/supabase/auth/blob/master/internal/api/mail.go) applies its email rate limiter to invitation sends too.
+
+**Likelihood** — Low in staggered use, plausible during a coordinated class signup experiencing delayed delivery.
+
+**Confidence** — High in the database arithmetic. Medium in the exact hosted refusal point, which depends on configuration and replenishment. I am treating this as a blocker under San's uncertainty rule because legitimate members could be unable to join.
+
+**Reproduced** — No. Static analysis and upstream source inspection.
+
+**Suggested change** — Size the hosted Auth and email-provider allowances against the actual retry scenarios, including 600 potential emails for 100 new addresses. Verify the configured capacity before launch. Handle Auth email-limit refusals explicitly instead of returning a generic server error.
+
+#### Not blockers
+
+##### 2. One network can now generate substantially more email
+
+**Files** — `supabase/migrations/20261225001300_review_mixed_class.sql:41–68`, `supabase/functions/join/index.ts:49–53`
+
+A network can request codes for 150 different unconfirmed addresses and repeat each request six times within the hour. That permits up to 900 invitation sends at the database layer, subject to downstream limits.
+
+This could consume shared sending capacity and inconvenience unrelated members. Repeating one address alone cannot exhaust the network count.
+
+**Likelihood** — Very low among 100 ordinary users. Sustained abuse would require deliberate activity.
+
+**Confidence** — High.
+
+**Reproduced** — No. Traced the counters statically.
+
+**Suggested change** — Monitor aggregate invitation volume and introduce a separate abuse control for excessive sending that accommodates legitimate class retries.
+
+##### 3. A late successful response still opens verification for an edited address
+
+**Files** — `app/(auth)/index.tsx:31–49,62–78`, `src/features/auth/__tests__/EmailScreen.test.tsx:61–69`
+
+Someone submits address A, corrects it to B while waiting, then receives a successful response for A. The app opens verification for A.
+
+The review 5 refusal-button issue is fixed. However, successful responses still navigate using the original address, and late errors can still appear against the corrected input.
+
+Verification displays the destination and requires its valid code. I found no account takeover path.
+
+**Likelihood** — Low among 100 people, particularly on slow connections.
+
+**Confidence** — High.
+
+**Reproduced** — No. Traced the asynchronous state changes.
+
+**Suggested change** — Disable editing while submitting or discard responses for superseded addresses. Add a deferred-success test alongside the new refusal test.
+
+##### 4. The migration forgets existing network exemptions
+
+**Files** — `supabase/migrations/20261225001300_review_mixed_class.sql:6–9,48–57`
+
+The migration deletes existing `member` markers while retaining network totals. A network with 100 returning members counted immediately before deployment could exhaust its remaining 50 slots when those members retry afterwards.
+
+**Likelihood** — Effectively zero for this pilot under the rule prohibiting real hosted members before open signup. The discrepancy also expires naturally.
+
+**Confidence** — High.
+
+**Reproduced** — No. Static migration inspection.
+
+**Suggested change** — Preserve existing markers by renaming their kind through a transitional constraint, or document that deployment occurs before real signup traffic.
+
+##### Other checks
+
+| Check | Assessment |
+|---|---|
+| 100 returning members | Five attempts each consume 100 network slots. |
+| 100 new members | Repeated requests consume 100 network slots. The six-email address limit remains. |
+| Mixed class | Review 5's network-counting blocker is fixed. |
+| Failed emails | A known failure releases the address reservation and count. Retrying retains the existing network marker. The previously documented late-failure issue remains. |
+| Bulk account lookup | No unrestricted lookup of previously unseen confirmed addresses through the new exemption. San's accepted disclosure remains. |
+| `prepare_signup` | Other behaviour preserved, including locking, cooldown and address limits. |
+| `release_signup_send` | Address refund and attempt identification preserved. Network refunds intentionally removed. |
+| `begin_account_deletion` | Existing safeguards preserved. Removes the renamed markers. |
+| Grants | All three signatures preserved through `CREATE OR REPLACE`. Existing execution permissions remain intact. |
+| Dropped `code_sends.network` | No remaining live dependency found. Historical migrations contain superseded references. |
+| Tests | No substantive assertion weakened. Changed refund and cleanup expectations reflect the new design. The returning and mixed-class loops execute individual rounds. `e2e/api/join.mjs` is unchanged. |
+
+Read-only review of `git diff 5b4be21...HEAD` and relevant earlier definitions. I changed nothing, started no builds, containers or test suites, and opened neither private environment file.
+
+Verdict: blockers 1
